@@ -1,0 +1,42 @@
+namespace logmac
+
+/// Matches LogMac's signed Quit request. This companion never accepts force.
+pub fn quit_bytes(challenge: [u8], counter: u64, pid: u32, started: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("logmac-quit")
+    out.push_bytes(challenge)
+    out.push_u64_be(counter)
+    out.push_u64_be(pid.to_u64())
+    out.push_u64_be(started)
+    out.push_byte(0)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn Session.request_close(mut c: Session, m: Message, now: u64) needs { Native } {
+    let .Some(counter) = m.counter else { return }
+    let .Some(pid) = m.pid else { return }
+    let .Some(started) = m.start_time else { return }
+    let .Some(proof) = key_bytes(m.proof) else { return }
+    if c.viewer.is_none() || c.token.len() != KEY_LEN || counter <= c.last_quit || (m.force ?? true) {
+        return
+    }
+    let expected = hmac(c.token, quit_bytes(c.challenge, counter, pid, started)) ?? []
+    if expected.len() != KEY_LEN || !std.crypto.ct_eq(proof, expected) {
+        return
+    }
+    c.last_quit = counter
+    let outcome = if !c.allow_close {
+        "not-allowed"
+    } else if c.last_processes == 0 || now - c.last_processes > 10 * SECOND || (c.listed.lookup(pid) ?? 0) != started || started == 0 {
+        "gone"
+    } else {
+        let _ = c.listed.remove(pid)
+        match Native.close_app(pid, started) {
+            0 => "done",
+            1 => "gone",
+            2 => "protected",
+            _ => "failed",
+        }
+    }
+    c.queue(Message { kind: "quitResult", counter: .Some(counter), outcome: .Some(outcome) })
+}

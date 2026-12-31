@@ -1,0 +1,343 @@
+namespace logmac
+
+pub const SECOND: u64 = 1000000000
+pub const STATS_EVERY: u64 = 2 * SECOND
+/// How long `pair` accepts new pairing requests.
+pub const PAIRING_WINDOW: u64 = 300 * SECOND
+/// How long a request waits for both people to compare codes.
+pub const CONFIRM_TIMEOUT: u64 = 120 * SECOND
+/// Connections that neither authenticate nor start pairing are dropped after this.
+pub const AUTH_TIMEOUT: u64 = 10 * SECOND
+/// A closing connection gets this long to take its last message.
+pub const CLOSE_TIMEOUT: u64 = 3 * SECOND
+/// Cancelled or failed pairings before the window closes.
+pub const MAX_FAILED: u64 = 5
+pub const MAX_SESSIONS: u64 = 32
+pub const MAX_LINE: u64 = 64 * 1024
+/// A viewer that stops reading is dropped once this much is queued for it.
+pub const MAX_QUEUED: u64 = 1024 * 1024
+pub const PROCESS_LIMIT: u32 = 12
+pub const LISTENER: u64 = 9223372036854775808
+
+pub struct Pairing {
+    pub peer_id: str
+    pub name: str
+    pub token: Vec<u8>
+    pub confirmed_there: bool = false
+}
+
+pub struct Session {
+    pub inbox: std.bytes.Bytes
+    pub outbox: std.bytes.Bytes
+    pub challenge: Vec<u8>
+    pub private_key: Vec<u8>
+    pub public_key: Vec<u8>
+    /// Fixed and committed to in `hello`, before the client's nonce is seen.
+    pub nonce: Vec<u8>
+    pub viewer: Option<str> = .None
+    pub token: Vec<u8> = []
+    pub pairing: Option<Pairing> = .None
+    /// When to drop this connection unless it authenticates or starts pairing.
+    pub deadline: u64
+    /// Send what is queued, then close.
+    pub closing: bool = false
+    pub last_processes: u64 = 0
+    pub allow_close: bool = false
+    pub last_quit: u64 = 0
+    pub listed: Map<u32, u64> = Map.new()
+}
+
+pub struct Server {
+    pub store: Store
+    pub info: DeviceInfo
+    /// Held by raw descriptor because a map holds only copied values and `std.os.Fd` is linear.
+    pub sessions: Map<i32, Session>
+    /// Pairing requests are accepted until then; 0 when closed.
+    pub window_until: u64 = 0
+    pub failed: u64 = 0
+    /// The connection whose code is on screen.
+    pub pending: Option<i32> = .None
+    pub pending_until: u64 = 0
+    pub confirmed_here: bool = false
+    pub stats: Stats
+}
+
+pub fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") ?? ()
+}
+
+pub fn Session.queue(mut c: Session, m: Message) {
+    c.outbox.push_str(std.json.encode(m))
+    c.outbox.push_byte('\n')
+}
+
+pub fn Session.reject(mut c: Session, reason: str, now: u64) {
+    c.queue(Message { kind: "error", reason: .Some(reason.clone()) })
+    c.closing = true
+    c.deadline = now + CLOSE_TIMEOUT
+}
+
+pub fn Session.open(now: u64, device_id: str) -> Session needs { Native } fails { CryptoError } {
+    let private_key: Vec<u8> = Vec.filled(PRIVATE_LEN, 0)
+    let public_key: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    if Native.x25519_generate(mut private_key, mut public_key) != 0 {
+        fail .Failed
+    }
+    let nonce = random_bytes(KEY_LEN)?
+    let commit = sha256(concat([public_key.clone(), nonce.clone()]))?
+    let c = Session {
+        inbox: std.bytes.Bytes.new(),
+        outbox: std.bytes.Bytes.new(),
+        challenge: random_bytes(KEY_LEN)?,
+        private_key: private_key,
+        public_key: public_key,
+        nonce: nonce,
+        deadline: now + AUTH_TIMEOUT,
+    }
+    let hello = Message {
+        kind: "hello",
+        id: .Some(device_id.clone()),
+        challenge: .Some(b64(c.challenge)),
+        public_key: .Some(b64(c.public_key)),
+        commit: .Some(b64(commit)),
+    }
+    c.queue(hello)
+    c
+}
+
+/// Reads the counters again. CPU is missing until there are two samples.
+pub fn Server.sample(mut s: Server) needs { Native } {
+    let raw = RawStats { cpu: -1.0, mem_used: 0, mem_total: 0, disk_used: 0, disk_total: 0 }
+    if Native.stats(mut raw) != 0 {
+        return
+    }
+    s.stats = Stats {
+        values: Values {
+            cpu: if raw.cpu >= 0.0 { .Some(raw.cpu) } else { .None },
+            ram: percent(raw.mem_used.to_f64(), raw.mem_total.to_f64()),
+            ssd: percent(raw.disk_used.to_f64(), raw.disk_total.to_f64()),
+        },
+        mem_used: raw.mem_used,
+        mem_total: raw.mem_total,
+        disk_used: raw.disk_used,
+        disk_total: raw.disk_total,
+    }
+}
+
+pub fn percent(used: f64, total: f64) -> f64 {
+    if total > 0.0 { used / total * 100.0 } else { 0.0 }
+}
+
+pub fn Server.stats_message(s: Server) -> Message {
+    Message { kind: "stats", stats: .Some(s.stats) }
+}
+
+// ---- Messages ----
+
+/// Answers one line from connection `fd`.
+pub fn Server.handle(mut s: Server, fd: i32, mut c: Session, line: [u8], now: u64) needs { Native, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    // Like LogMac, skip a line that isn't a message; a newer peer may send kinds this build lacks.
+    let decoded: Option<Message> = try { .Some(std.json.decode_bytes<Message>(line)?) } catch {
+        std.json.Bad { .. } => .None,
+    }
+    let .Some(m) = decoded else { return }
+
+    if c.viewer is .Some(_) {
+        if m.kind == "processes" {
+            s.send_processes(mut c, m, now)
+        } else if m.kind == "quit" {
+            c.request_close(m, now)
+        }
+        return
+    }
+    let is_pending = s.is_pending(fd)
+    if m.kind == "auth" && !is_pending {
+        s.authenticate(mut c, m, now)
+    } else if m.kind == "pair" && !is_pending {
+        s.begin_pairing(fd, mut c, m, now)
+    } else if m.kind == "confirm" && is_pending {
+        if c.pairing is .Some(p) {
+            let next = p.clone()
+            next.confirmed_there = true
+            c.pairing = .Some(next)
+        }
+        s.finish_pairing(mut c, now)
+    } else if is_pending {
+        // `error` is the other person cancelling; anything else is out of order.
+        s.end_pairing(mut c, if m.kind == "error" { "" } else { "invalid" }, true, now)
+        say("The other device cancelled pairing.")
+    } else {
+        c.reject("invalid", now)
+    }
+}
+
+pub fn Server.is_pending(s: Server, fd: i32) -> bool {
+    if s.pending is .Some(p) { p == fd } else { false }
+}
+
+pub fn Server.authenticate(mut s: Server, mut c: Session, m: Message, now: u64) needs { Native, std.sys.Stdio } {
+    if m.id is .Some(id) && (key_bytes(m.proof) is .Some(proof)) && (s.store.token(id) is .Some(token)) {
+        let expected = hmac(token, c.challenge) ?? []
+        if expected.len() == KEY_LEN && std.crypto.ct_eq(proof, expected) {
+            s.welcome(mut c, id, token)
+            return
+        }
+    }
+    c.reject("unauthorized", now)
+}
+
+pub fn Server.welcome(mut s: Server, mut c: Session, id: str, token: [u8]) needs { Native, std.sys.Stdio } {
+    c.viewer = .Some(id.clone())
+    c.token = token.to_vec()
+    c.queue(Message { kind: "welcome", info: .Some(s.info.clone()), features: .Some(["processes", "quit"]) })
+    c.queue(s.stats_message())
+    say("Connected: ${s.viewer_name(id)}")
+}
+
+pub fn Server.viewer_name(s: Server, id: str) -> str {
+    for v in s.store.data.viewers {
+        if v.id == id {
+            return v.name.clone()
+        }
+    }
+    "a removed device"
+}
+
+pub fn Server.begin_pairing(mut s: Server, fd: i32, mut c: Session, m: Message, now: u64) needs { Native, std.sys.Stdio } {
+    if m.nonce is .None && (m.proof is .Some(_)) {
+        // From before numeric comparison.
+        c.reject("update-required", now)
+        return
+    }
+    if s.window_until <= now {
+        c.reject("not-pairing", now)
+        return
+    }
+    if s.pending is .Some(_) {
+        c.reject("busy", now)
+        return
+    }
+    let id = m.id ?? ""
+    let ready = !id.is_empty() && id.len() <= 128 && id != s.store.data.device_id
+    if ready && (key_bytes(m.public_key) is .Some(peer_key)) && (key_bytes(m.nonce) is .Some(peer_nonce)) && (m.info is .Some(info)) {
+        let salt = concat([c.challenge.clone(), peer_nonce.clone(), c.nonce.clone()])
+        let token = pairing_token(c.private_key, peer_key, salt) ?? []
+        let digest = sha256(concat([peer_key.clone(), c.public_key.clone(), peer_nonce.clone(), c.nonce.clone()])) ?? []
+        if token.len() == KEY_LEN && digest.len() == KEY_LEN {
+            let name = info.display_name()
+            c.pairing = .Some(Pairing { peer_id: id.clone(), name: name.clone(), token: token })
+            s.pending = .Some(fd)
+            s.pending_until = now + CONFIRM_TIMEOUT
+            s.confirmed_here = false
+            // Only now, with the client's nonce in hand, reveal ours.
+            c.queue(Message { kind: "reveal", nonce: .Some(b64(c.nonce)) })
+            say("")
+            say("$name wants to pair.")
+            say("")
+            say("    ${code_of(digest)}")
+            say("")
+            say("Type y if it shows the same code, or n if it doesn't.")
+            return
+        }
+    }
+    c.reject("invalid", now)
+}
+
+/// Stores the viewer only once this PC's user and the other device have both confirmed.
+pub fn Server.finish_pairing(mut s: Server, mut c: Session, now: u64) needs { Native, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let ready: Option<Pairing> = if c.pairing is .Some(p) && p.confirmed_there && s.confirmed_here { .Some(p.clone()) } else { .None }
+    let .Some(p) = ready else { return }
+    let saved = try {
+        s.store.add(p.peer_id, p.name, p.token, std.time.format_rfc3339(std.sys.Clock.wall()))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        CryptoError.Failed => false,
+    }
+    if !saved {
+        s.end_pairing(mut c, "cancelled", false, now)
+        say("Couldn't save the pairing to ${s.store.path}.")
+        return
+    }
+    s.pending = .None
+    s.window_until = 0
+    c.pairing = .None
+    say("Paired with ${p.name}.")
+    s.welcome(mut c, p.peer_id, p.token)
+}
+
+/// Drops the pairing on `c`. An empty `reason` closes without a message.
+pub fn Server.end_pairing(mut s: Server, mut c: Session, reason: str, failure: bool, now: u64) {
+    s.pending = .None
+    s.confirmed_here = false
+    c.pairing = .None
+    if reason.is_empty() {
+        c.closing = true
+        c.deadline = now + CLOSE_TIMEOUT
+    } else {
+        c.reject(reason, now)
+    }
+    if failure {
+        s.failed += 1
+        if s.failed >= MAX_FAILED {
+            s.window_until = 0
+        }
+    }
+}
+
+pub fn Server.send_processes(mut s: Server, mut c: Session, m: Message, now: u64) needs { Native } {
+    let .Some(counter) = m.counter else { return }
+    // At most a couple of samples a second per viewer; each one walks every process.
+    if c.last_processes != 0 && now - c.last_processes < 400000000 {
+        return
+    }
+    c.last_processes = now
+    let by_cpu = (m.metric ?? "cpu") != "ram"
+    let has_cpu: u32 = 0
+    let n = Native.processes(if m.grouped ?? true { 1 } else { 0 }, if by_cpu { 1 } else { 0 }, mut has_cpu)
+    if n < 0 {
+        return
+    }
+    c.listed = Map.new()
+    let rows: Vec<ProcessEntry> = []
+    let limit = std.num.min(n.to_u32(), PROCESS_LIMIT)
+    for i in 0..limit {
+        let raw = RawProcess { start_time: 0, memory: 0, cpu: 0.0, pid: 0, count: 0 }
+        if Native.process_at(i, mut raw) != 0 {
+            continue
+        }
+        let path = process_text(i, 1)
+        if c.allow_close {
+            c.listed.insert(raw.pid, raw.start_time)
+        }
+        rows.push(ProcessEntry {
+            id: "pid:${raw.pid}",
+            name: process_text(i, 0),
+            pid: raw.pid,
+            path: if path.is_empty() { .None } else { .Some(path) },
+            start_time: raw.start_time,
+            cpu: raw.cpu,
+            memory: raw.memory,
+            count: raw.count,
+        })
+    }
+    let payload = std.bytes.of_str(std.json.encode(rows))
+    let proof = hmac(c.token, processes_signed(c.challenge, counter, payload)) ?? []
+    if proof.len() != KEY_LEN {
+        return
+    }
+    c.queue(Message {
+        kind: "processes",
+        proof: .Some(b64(proof)),
+        counter: .Some(counter),
+        payload: .Some(b64(payload)),
+        has_cpu: .Some(has_cpu != 0),
+        allows_quit: .Some(c.allow_close),
+    })
+}
+
+pub fn process_text(i: u32, path: u32) -> str needs { Native } {
+    let buffer: Vec<u8> = Vec.filled(3100, 0)
+    let n = Native.process_text(i, path, mut buffer)
+    text_of(buffer, n)
+}

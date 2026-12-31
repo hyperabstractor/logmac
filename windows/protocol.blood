@@ -1,0 +1,203 @@
+namespace logmac
+
+/// LogMac's wire format, matching `Remote/RemoteProtocol.swift`: one JSON `Message` per line.
+/// Binary fields are standard base64, as Swift's `Data` encodes them.
+pub const PORT: u16 = 47474
+/// Length of X25519 public keys, nonces, challenges, commits, proofs and tokens.
+pub const KEY_LEN: u64 = 32
+/// Size of the CNG private key blob that `Native.x25519_generate` fills.
+pub const PRIVATE_LEN: u64 = 104
+
+/// A device in the pairing exchange. Peers' claims are display text only.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DeviceInfo {
+    pub id: str
+    pub name: str = ""
+    pub product: str = ""
+    pub chip: str = ""
+    @std.Json(rename: "tailscaleIP", omit_empty)
+    pub tailscale_ip: Option<str>
+}
+
+@derive(std.Json, Copy)
+pub struct Values {
+    @std.Json(omit_empty)
+    pub cpu: Option<f64>
+    pub ram: f64
+    pub ssd: f64
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct Stats {
+    pub values: Values
+    pub mem_used: u64
+    pub mem_total: u64
+    pub disk_used: i64
+    pub disk_total: i64
+}
+
+/// One row of a process list, `ProcessEntry` in LogMac.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ProcessEntry {
+    pub id: str
+    pub name: str
+    pub pid: u32
+    @std.Json(omit_empty)
+    pub path: Option<str>
+    pub start_time: u64
+    pub cpu: f64
+    pub memory: u64
+    pub count: u32
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Message {
+    @std.Json(rename: "type")
+    pub kind: str
+    @std.Json(omit_empty)
+    pub id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub challenge: Option<str> = .None
+    @std.Json(omit_empty)
+    pub public_key: Option<str> = .None
+    @std.Json(omit_empty)
+    pub commit: Option<str> = .None
+    @std.Json(omit_empty)
+    pub nonce: Option<str> = .None
+    @std.Json(omit_empty)
+    pub proof: Option<str> = .None
+    @std.Json(omit_empty)
+    pub info: Option<DeviceInfo> = .None
+    @std.Json(omit_empty)
+    pub stats: Option<Stats> = .None
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None
+    @std.Json(omit_empty)
+    pub features: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub counter: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub metric: Option<str> = .None
+    @std.Json(omit_empty)
+    pub grouped: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub payload: Option<str> = .None
+    @std.Json(rename: "hasCPU", omit_empty)
+    pub has_cpu: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub allows_quit: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub pid: Option<u32> = .None
+    @std.Json(omit_empty)
+    pub start_time: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub force: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub outcome: Option<str> = .None
+}
+
+pub fn b64(bytes: [u8]) -> str {
+    std.enc.base64_str(bytes, .Standard)
+}
+
+/// `text` as exactly `KEY_LEN` bytes, or `.None`.
+pub fn key_bytes(text: Option<str>) -> Option<Vec<u8>> {
+    let .Some(s) = text else { return .None }
+    let bytes = std.enc.base64_decode_vec(s, .Standard) ?? []
+    if bytes.len() == KEY_LEN { .Some(bytes) } else { .None }
+}
+
+pub fn concat(parts: [Vec<u8>]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for p in parts {
+        out.push_bytes(p)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A CNG call failed; the session or command using it stops.
+@derive(Copy)
+pub enum CryptoError {
+    Failed
+}
+
+pub fn random_bytes(n: u64) -> Vec<u8> needs { Native } fails { CryptoError } {
+    let out: Vec<u8> = Vec.filled(n, 0)
+    if Native.random(mut out) != 0 {
+        fail .Failed
+    }
+    out
+}
+
+pub fn sha256(data: [u8]) -> Vec<u8> needs { Native } fails { CryptoError } {
+    let out: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    if Native.sha256(data, mut out) != 0 {
+        fail .Failed
+    }
+    out
+}
+
+pub fn hmac(key: [u8], data: [u8]) -> Vec<u8> needs { Native } fails { CryptoError } {
+    let out: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    if Native.hmac_sha256(key, data, mut out) != 0 {
+        fail .Failed
+    }
+    out
+}
+
+/// HKDF-SHA256 over the X25519 shared secret. Never crosses the network.
+pub fn pairing_token(private_key: [u8], peer: [u8], salt: [u8]) -> Vec<u8> needs { Native } fails { CryptoError } {
+    let out: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    if Native.x25519_hkdf(private_key, peer, salt, "logmac-pairing", mut out) != 0 {
+        fail .Failed
+    }
+    out
+}
+
+/// The 6-digit comparison code from `SHA256(kC ‖ kS ‖ nC ‖ nS)`, formatted "123 456".
+pub fn code_of(digest: [u8]) -> str {
+    let value: u64 = loop (i: u64 = 0, n: u64 = 0) {
+        if i == 4 {
+            break n % 1000000
+        }
+        continue(i + 1, n * 256 + digest[i].to_u64())
+    }
+    "${three(value / 1000)} ${three(value % 1000)}"
+}
+
+priv fn three(n: u64) -> str {
+    if n < 10 { "00${n}" } else if n < 100 { "0${n}" } else { "${n}" }
+}
+
+/// What a process list's proof covers: label, this connection's challenge, the counter, the payload.
+pub fn processes_signed(challenge: [u8], counter: u64, payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("logmac-processes")
+    out.push_bytes(challenge)
+    out.push_u64_be(counter)
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A name from the network made safe to print: no control characters, at most 60 characters.
+pub fn printable(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        if n < 60 && u >= 32 && !(u >= 127 && u < 160) && !(u >= 0x200B && u <= 0x202E) && !(u >= 0x2060 && u <= 0x2069) {
+            out.push_char(c)
+            n += 1
+        }
+    }
+    out
+}
+
+pub fn DeviceInfo.display_name(d: DeviceInfo) -> str {
+    let product = if d.product.is_empty() { "Unknown device" } else { printable(d.product) }
+    if d.chip.is_empty() { product } else { "$product (${printable(d.chip)})" }
+}

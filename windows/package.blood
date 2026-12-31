@@ -1,0 +1,16 @@
+Package {
+    name: "logmac"
+    version: "0.1.0"
+    entry: "logmac.main"
+    ffi: Ffi {
+        symbols: ["lm_*"]
+        windows: Link {
+            c_sources: ["native/win.c", "native/close.c"]
+            libs: ["bcrypt", "crypt32", "advapi32", "iphlpapi", "psapi", "shell32", "ole32", "ws2_32", "user32"]
+        }
+    }
+    windows: Windows {
+        product: "LogMac Companion"
+        description: "Shares this PC's CPU, memory and disk use with paired LogMac devices"
+    }
+}

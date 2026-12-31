@@ -1,0 +1,172 @@
+namespace logmac
+
+/// Closes raw `fd`; a descriptor already gone is not an error.
+pub fn close_fd(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
+
+/// What one socket call did.
+@derive(Copy)
+pub enum Step {
+    Moved { n: u64 }
+    Blocked
+    Ended
+}
+
+priv fn step_of(err: std.sys.IoError) -> Step {
+    match err.kind {
+        .WouldBlock => .Blocked,
+        _ => .Ended,
+    }
+}
+
+pub fn read_some(fd: i32, mut into: std.bytes.Bytes) -> Step needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let got: Step = try {
+        let n = std.sys.Net.recv_upto(f, mut into, 16384)?
+        if n == 0 { .Ended } else { .Moved(n) }
+    } catch { err => step_of(err) }
+    let _ = std.os.into_raw(move f)
+    got
+}
+
+pub fn write_some(fd: i32, tx: std.bytes.Bytes) -> Step needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let put: Step = try { .Moved(std.sys.Net.send_from(f, tx, 0)?) } catch { err => step_of(err) }
+    let _ = std.os.into_raw(move f)
+    put
+}
+
+pub fn watch(mut poll: std.sys.Poller, fd: i32, writable: bool) -> bool needs { std.sys.Poll } {
+    let token = std.sys.Token { raw: fd.to_u64() + 1 }
+    let interest = if writable {
+        std.sys.Interest.of(.Readable).with(.Writable)
+    } else {
+        std.sys.Interest.of(.Readable)
+    }
+    try {
+        std.sys.Poll.modify(mut poll, fd, token, interest)?
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            try {
+                std.sys.Poll.register(mut poll, fd, token, interest)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+        },
+    }
+}
+
+/// Sends what is queued and puts the session back, or closes it when it is finished.
+pub fn Server.settle(mut s: Server, mut poll: std.sys.Poller, fd: i32, move c: Session, alive: bool, now: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Stdio } {
+    let open = alive && loop {
+        if c.outbox.len() == 0 {
+            break !c.closing
+        }
+        match write_some(fd, c.outbox) {
+            .Moved(n) => c.outbox.consume(n),
+            .Blocked => break c.outbox.len() <= MAX_QUEUED,
+            .Ended => break false,
+        }
+    }
+    if open && watch(mut poll, fd, c.outbox.len() > 0) {
+        s.sessions.insert(fd, move c)
+        return
+    }
+    if s.is_pending(fd) {
+        s.end_pairing(mut c, "", true, now)
+        say("The other device disconnected before pairing finished.")
+    }
+    if c.viewer is .Some(id) {
+        say("Disconnected: ${s.viewer_name(id)}")
+    }
+    std.sys.Poll.deregister(mut poll, fd) ?? ()
+    close_fd(fd)
+}
+
+pub fn Server.accept_all(mut s: Server, mut poll: std.sys.Poller, listener: i32, now: u64) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let next: Option<std.os.Fd> = try {
+            .Some(std.sys.Net.accept_nonblocking(l)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        let _ = std.os.into_raw(move l)
+        match next {
+            .None => break,
+            .Some(client) => {
+                let fd = std.os.into_raw(move client)
+                if s.sessions.len() >= MAX_SESSIONS {
+                    close_fd(fd)
+                    continue
+                }
+                let opened: Option<Session> = try { .Some(Session.open(now, s.store.data.device_id)?) } catch {
+                    CryptoError.Failed => .None,
+                }
+                match opened {
+                    .Some(c) => s.settle(mut poll, fd, move c, true, now),
+                    .None => close_fd(fd),
+                }
+                continue
+            },
+        }
+    }
+}
+
+/// Reads what connection `fd` sent and answers every whole line, or sends what was left over.
+pub fn Server.on_client(mut s: Server, mut poll: std.sys.Poller, fd: i32, ev: std.sys.PollEvent, now: u64) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let held = s.sessions.remove(fd)
+    let .Some(c) = held else { return }
+    // After a hangup there can still be bytes to read; the read then reports the end.
+    let alive = !ev.error && (ev.readable || !ev.hangup)
+    if alive && ev.readable {
+        match read_some(fd, mut c.inbox) {
+            .Moved(_) => {
+                loop {
+                    let end = std.bytes.find_byte(c.inbox, 0, c.inbox.len(), '\n')
+                    if end == c.inbox.len() || c.closing {
+                        break
+                    }
+                    let line = c.inbox.view_of()[0..end].to_vec()
+                    c.inbox.consume(end + 1)
+                    s.handle(fd, mut c, line, now)
+                }
+                if c.closing {
+                    c.inbox.clear()
+                }
+                alive = c.inbox.len() <= MAX_LINE
+            },
+            .Blocked => {},
+            .Ended => alive = false,
+        }
+    }
+    s.settle(mut poll, fd, move c, alive, now)
+}
+
+/// Timers: drops idle connections, expires pairing, and sends stats when `broadcast`.
+pub fn Server.tick(mut s: Server, mut poll: std.sys.Poller, broadcast: bool, now: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Stdio } {
+    if s.window_until != 0 && s.window_until <= now && s.pending is .None {
+        s.window_until = 0
+        say("Pairing closed. Type p to open it again.")
+    }
+    for fd in s.sessions.keys_view().to_vec() {
+        let held = s.sessions.remove(fd)
+        let .Some(c) = held else { continue }
+        let alive = true
+        if s.is_pending(fd) {
+            if s.pending_until <= now {
+                s.end_pairing(mut c, "cancelled", true, now)
+                say("Pairing timed out.")
+            }
+        } else if c.closing || (c.viewer is .None) {
+            alive = now < c.deadline
+        } else if broadcast {
+            c.queue(s.stats_message())
+        }
+        s.settle(mut poll, fd, move c, alive, now)
+    }
+}

@@ -1,0 +1,54 @@
+namespace logmac
+
+/// Whole-machine numbers from `lm_stats`. `cpu` is -1 before the second sample.
+@repr(C) @derive(Copy)
+pub struct RawStats {
+    pub cpu: f64
+    pub mem_used: u64
+    pub mem_total: u64
+    pub disk_used: i64
+    pub disk_total: i64
+}
+
+@repr(C) @derive(Copy)
+pub struct RawProcess {
+    pub start_time: u64
+    pub memory: u64
+    pub cpu: f64
+    pub pid: u32
+    pub count: u32
+}
+
+/// `native/win.c`: CNG and DPAPI for crypto, Win32 for counters and console input.
+pub extern service Native {
+    fn close_app(pid: u32, started: u64) -> i32 = "lm_close_app"
+    fn random(mut out: [u8]) -> i32 = "lm_random"
+    fn sha256(data: [u8], mut out: [u8]) -> i32 = "lm_sha256"
+    fn hmac_sha256(key: [u8], data: [u8], mut out: [u8]) -> i32 = "lm_hmac_sha256"
+    fn x25519_generate(mut private_key: [u8], mut public_key: [u8]) -> i32 = "lm_x25519_generate"
+    fn x25519_hkdf(private_key: [u8], peer: [u8], salt: [u8], info: [u8], mut out: [u8]) -> i32 = "lm_x25519_hkdf"
+    fn protect(data: [u8], mut out: [u8]) -> i32 = "lm_protect"
+    fn unprotect(data: [u8], mut out: [u8]) -> i32 = "lm_unprotect"
+    fn private_dir(path: [u8]) -> i32 = "lm_private_dir"
+    fn stats(mut s: RawStats) -> i32 = "lm_stats"
+    fn processes(grouped: u32, sort_cpu: u32, mut has_cpu: u32) -> i32 = "lm_processes"
+    fn process_at(i: u32, mut out: RawProcess) -> i32 = "lm_process_at"
+    fn process_text(i: u32, path: u32, mut out: [u8]) -> i32 = "lm_process_text"
+    fn info(what: u32, mut out: [u8]) -> i32 = "lm_info"
+    fn input_start() -> i32 = "lm_input_start"
+    fn input_line(mut out: [u8]) -> i32 = "lm_input_line"
+}
+
+/// The first `n` bytes of `buffer` as text, or "" when a native call failed (`n < 0`).
+pub fn text_of(buffer: Vec<u8>, n: i32) -> str {
+    if n <= 0 {
+        return ""
+    }
+    std.text.from_utf8_slice(buffer[0..n.to_u64()]) ?? ""
+}
+
+pub fn native_info(what: u32) -> str needs { Native } {
+    let buffer: Vec<u8> = Vec.filled(1024, 0)
+    let n = Native.info(what, mut buffer)
+    text_of(buffer, n)
+}

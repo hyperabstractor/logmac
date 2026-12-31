@@ -1,0 +1,44 @@
+namespace logmac
+
+test "comparison code uses the first four digest bytes, padded" {
+    let digest: Vec<u8> = Vec.filled(32, 0)
+    assert code_of(digest) == "000 000"
+    digest[3] = 7
+    assert code_of(digest) == "000 007"
+    // 0x01020304 = 16909060
+    digest[0] = 1
+    digest[1] = 2
+    digest[2] = 3
+    digest[3] = 4
+    assert code_of(digest) == "909 060"
+}
+
+test "decodes what Swift's JSONEncoder writes" {
+    // Swift escapes "/" and leaves nil fields out.
+    let m = std.json.decode<Message>("{\"type\":\"auth\",\"id\":\"A\",\"proof\":\"\\/\\/\\/\\/\",\"later\":[1]}")?
+    assert m.kind == "auth"
+    assert (m.proof ?? "") == "////"
+    assert m.counter is .None
+    assert key_bytes(m.proof) is .None
+}
+
+test "encodes LogMac's key names and leaves empty fields out" {
+    let m = Message { kind: "processes", counter: .Some(3), has_cpu: .Some(true), allows_quit: .Some(false) }
+    assert std.json.encode(m) == "{\"type\":\"processes\",\"counter\":3,\"hasCPU\":true,\"allowsQuit\":false}"
+}
+
+test "names from the network can't carry terminal escapes" {
+    assert printable("a\u{1b}[2Jb\u{202e}c") == "a[2Jbc"
+}
+
+test "short CPU names" {
+    assert short_cpu("AMD Ryzen 9 3900X 12-Core Processor            ") == "Ryzen 9 3900X"
+    assert short_cpu("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz") == "Core i7-8700K"
+}
+
+test "options" {
+    let o = Options.parse(["--pair", "--port", "5000", "--listen", "127.0.0.1"])?
+    assert o.pair && o.port == 5000 && o.listen == "127.0.0.1"
+    let refused = try { Options.parse(["--port", "0"])?; false } catch { UsageError.Bad { .. } => true }
+    assert refused
+}

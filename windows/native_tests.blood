@@ -1,0 +1,53 @@
+namespace logmac
+
+// These call bcrypt.dll and crypt32.dll, so elsewhere than on Windows they pass without checking.
+
+priv fn known_answers() -> bool needs { Native } fails { CryptoError } {
+    // FIPS 180-2 "abc", and RFC 4231 case 2.
+    std.enc.hex_str(sha256("abc")?) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        && std.enc.hex_str(hmac("Jefe", "what do ya want for nothing?")?) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+}
+
+priv fn exchange_agrees() -> bool needs { Native } fails { CryptoError } {
+    let a: Vec<u8> = Vec.filled(PRIVATE_LEN, 0)
+    let pub_a: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    let b: Vec<u8> = Vec.filled(PRIVATE_LEN, 0)
+    let pub_b: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    Native.x25519_generate(mut a, mut pub_a) == 0
+        && Native.x25519_generate(mut b, mut pub_b) == 0
+        && pub_a != pub_b
+        && pairing_token(a, pub_b, "salt")? == pairing_token(b, pub_a, "salt")?
+        && pairing_token(a, pub_b, "salt")? != pairing_token(a, pub_b, "other")?
+}
+
+priv fn refuses_low_order_key() -> bool needs { Native } {
+    let a: Vec<u8> = Vec.filled(PRIVATE_LEN, 0)
+    let pub_a: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    let zero: Vec<u8> = Vec.filled(KEY_LEN, 0)
+    let made = Native.x25519_generate(mut a, mut pub_a) == 0
+    made && try { let _ = pairing_token(a, zero, "salt")?; false } catch { CryptoError.Failed => true }
+}
+
+priv fn dpapi_round_trip() -> bool needs { Native } {
+    let sealed: Vec<u8> = Vec.filled(4096, 0)
+    let n = Native.protect("secret", mut sealed)
+    let out: Vec<u8> = Vec.filled(64, 0)
+    let m = Native.unprotect(sealed[0..n.to_u64()], mut out)
+    n > 6 && text_of(out, m) == "secret"
+}
+
+test "SHA-256 and HMAC-SHA256 known answers (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { known_answers()? } } else { true }
+}
+
+test "both sides of an X25519 exchange derive the same token (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { exchange_agrees()? } } else { true }
+}
+
+test "a low-order peer key is refused (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { refuses_low_order_key() } } else { true }
+}
+
+test "DPAPI round trip (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { dpapi_round_trip() } } else { true }
+}

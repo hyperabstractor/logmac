@@ -1,0 +1,95 @@
+namespace logmac
+
+/// A device allowed to watch this PC. `token` is DPAPI-protected for this Windows user, in base64.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Viewer {
+    pub id: str
+    pub name: str
+    pub token: str
+    pub paired_at: str
+}
+
+@derive(std.Json)
+pub struct StoreData {
+    @std.Json(rename: "deviceID")
+    pub device_id: str
+    pub viewers: Vec<Viewer> = []
+}
+
+pub struct Store {
+    pub path: str
+    pub data: StoreData
+}
+
+pub enum StoreError {
+    /// The file exists but isn't a pairing file. It is left alone rather than replaced.
+    Unreadable { path: str }
+}
+
+/// `$LOGMAC_DATA_DIR`, else `%APPDATA%\LogMac`.
+pub fn data_dir() -> str needs { std.sys.Env, Native } {
+    if std.sys.Env.var("LOGMAC_DATA_DIR") is .Some(dir) {
+        return dir.clone()
+    }
+    "${native_info(3)}\\LogMac"
+}
+
+pub fn Store.open(dir: str) -> Store needs { std.sys.Fs, Native } fails { std.sys.IoError, StoreError, CryptoError } {
+    let path = "$dir\\pairings.json"
+    if std.sys.Fs.exists(path)? {
+        let raw = std.sys.Fs.read(path)?
+        let decoded: Option<StoreData> = try { .Some(std.json.decode_bytes<StoreData>(raw)?) } catch {
+            std.json.Bad { .. } => .None,
+        }
+        let .Some(data) = decoded else { fail StoreError.Unreadable { path: path.clone() } }
+        return Store { path: path, data: data }
+    }
+    if Native.private_dir(dir) != 0 {
+        fail std.sys.io(std.sys.IoKind.Denied, dir)
+    }
+    let raw = random_bytes(16)?
+    raw[6] = raw[6] % 16 + 64
+    raw[8] = raw[8] % 64 + 128
+    let hex = std.text.ascii_upper_str(std.enc.hex_str(raw))
+    let id = "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+    let store = Store { path: path, data: StoreData { device_id: id, viewers: [] } }
+    store.save()?
+    store
+}
+
+pub fn Store.save(s: Store) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(s.path, std.json.encode_pretty(s.data))?
+}
+
+pub fn Store.add(mut s: Store, id: str, name: str, token: [u8], paired_at: str) needs { std.sys.Fs, Native } fails { std.sys.IoError, CryptoError } {
+    let sealed: Vec<u8> = Vec.filled(4096, 0)
+    let n = Native.protect(token, mut sealed)
+    if n <= 0 {
+        fail CryptoError.Failed
+    }
+    let viewer = Viewer { id: id.clone(), name: name.clone(), token: b64(sealed[0..n.to_u64()]), paired_at: paired_at.clone() }
+    let next: Vec<Viewer> = s.data.viewers.filter { v => v.id != id }
+    next.push(move viewer)
+    s.data.viewers = next
+    s.save()?
+}
+
+pub fn Store.remove(mut s: Store, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next: Vec<Viewer> = s.data.viewers.filter { v => v.id != id }
+    s.data.viewers = next
+    s.save()?
+}
+
+/// The pairing token for viewer `id`, or `.None` when it isn't paired or can't be decrypted here.
+pub fn Store.token(s: Store, id: str) -> Option<Vec<u8>> needs { Native } {
+    for v in s.data.viewers {
+        if v.id == id {
+            let sealed = std.enc.base64_decode_vec(v.token, .Standard) ?? []
+            let out: Vec<u8> = Vec.filled(4096, 0)
+            let n = Native.unprotect(sealed, mut out)
+            return if n == 32 { .Some(out[0..32].to_vec()) } else { .None }
+        }
+    }
+    .None
+}

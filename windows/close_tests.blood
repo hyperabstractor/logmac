@@ -1,0 +1,44 @@
+namespace logmac
+
+test "normal close matches Swift field order, byte widths, endianness and false force flag" {
+    let raw = quit_bytes([1, 2], 3, 4, 5)
+    assert std.enc.hex_str(raw) == "6c6f676d61632d71756974010200000000000000030000000000000004000000000000000500"
+}
+
+priv fn guarded_close() -> bool needs { Native } fails { CryptoError } {
+    // Only PID 1 is used in this test. The native layer always protects it.
+    let c = Session.open(1, "test")?
+    c.outbox.clear()
+    c.viewer = .Some("test")
+    c.token = random_bytes(KEY_LEN)?
+    let m = Message { kind: "quit", counter: .Some(3), pid: .Some(1), start_time: .Some(1234), force: .Some(false), proof: .Some(b64(c.token)) }
+    c.request_close(m, 100)
+    if c.last_quit != 0 || c.outbox.len() != 0 { return false }
+    m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 3, 1, 1234))?))
+    c.request_close(m, 100)
+    if c.last_quit != 3 || !(c.outbox.to_str() ?? "").contains("not-allowed") { return false }
+    c.outbox.clear()
+    c.allow_close = true
+    c.request_close(m, 100)
+    if c.outbox.len() != 0 { return false }
+    m.counter = .Some(4)
+    m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 4, 1, 1234))?))
+    m.force = .Some(true)
+    c.request_close(m, 100)
+    if c.last_quit != 3 || c.outbox.len() != 0 { return false }
+    m.force = .Some(false)
+    c.last_processes = 50
+    c.listed.insert(1, 2345)
+    c.request_close(m, 100)
+    if !(c.outbox.to_str() ?? "").contains("gone") { return false }
+    c.outbox.clear()
+    c.listed.insert(1, 1234)
+    m.counter = .Some(5)
+    m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 5, 1, 1234))?))
+    c.request_close(m, 100)
+    (c.outbox.to_str() ?? "").contains("protected")
+}
+
+test "reject invalid, disabled, duplicate, forced, stale and protected closes (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { guarded_close()? } } else { true }
+}
