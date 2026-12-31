@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Network
 import Observation
@@ -127,8 +126,17 @@ final class RemoteHost: Identifiable {
         connect()
     }
 
+    func resume() {
+        guard state != .unpaired else { return }
+        stopped = false
+        failures = 0
+        connect()
+    }
+
     func stop() {
         stopped = true
+        if state != .unpaired { state = .offline }
+        stats = nil
         retry?.cancel()
         watchdog?.invalidate()
         connection?.close()
@@ -156,6 +164,7 @@ final class RemoteHost: Identifiable {
 
         let connection = LineConnection(to: endpoint)
         self.connection = connection
+        var sentProof = false
         var authenticated = false
 
         let timeout = DispatchWorkItem { [weak connection] in connection?.close() }
@@ -166,14 +175,18 @@ final class RemoteHost: Identifiable {
             switch message.type {
             case .hello:
                 // A different Mac answering at this address (e.g. a reused IP) isn't ours to talk to.
-                guard message.id == self.id, let challenge = message.challenge, let deviceID = self.monitor?.deviceID
+                guard !sentProof, message.id == self.id, let challenge = message.challenge,
+                      challenge.count == PairingCrypto.length, let deviceID = self.monitor?.deviceID
                 else { return connection.close() }
                 // The counter keeps rising across connections, so an open process list never sees it go back.
+                sentProof = true
                 self.challenge = challenge
                 connection.send(Message(
                     type: .auth, id: deviceID, proof: PairingCrypto.authProof(token: self.token, challenge: challenge)))
 
             case .welcome:
+                guard sentProof, !authenticated, message.info == nil || message.info?.id == self.id
+                else { return connection.close() }
                 authenticated = true
                 timeout.cancel()
                 self.failures = 0
@@ -224,6 +237,8 @@ final class RemoteHost: Identifiable {
             guard let self else { return }
             timeout.cancel()
             self.connection = nil
+            self.stats = nil
+            self.processSource?.disconnected()
             self.watchdog?.invalidate()
             guard !self.stopped else { return }
 

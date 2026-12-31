@@ -3,33 +3,6 @@ import Darwin
 import Observation
 import SensorsC
 
-/// One row of a process list. Codable so a paired Mac can send its list over the network.
-struct ProcessEntry: Identifiable, Equatable, Codable {
-    let id: String
-    let name: String
-    /// The process this row stands for: its icon, and what Quit acts on (the app, for grouped helpers).
-    let pid: pid_t
-    let path: String?
-    /// When `pid` started, so Quit can tell if the pid now belongs to a different process.
-    var startTime: UInt64 = 0
-    /// For apps; lets another Mac show the right icon.
-    var bundleID: String?
-    /// Percent of one core, like Activity Monitor, so it can exceed 100.
-    var cpu: Double
-    /// Physical footprint in bytes, Activity Monitor's "Memory" column.
-    var memory: UInt64
-    /// Number of processes folded into this row.
-    var count: Int
-
-    /// The largest entries by CPU or memory.
-    static func top(_ entries: [ProcessEntry], by metric: Metric, limit: Int) -> [ProcessEntry] {
-        let sorted = metric == .cpu
-            ? entries.sorted { $0.cpu > $1.cpu }
-            : entries.sorted { $0.memory > $1.memory }
-        return Array(sorted.prefix(limit))
-    }
-}
-
 /// A running GUI app, captured on the main thread for the background sampler.
 struct AppRecord {
     let name: String
@@ -187,16 +160,6 @@ final class ProcessSampler: @unchecked Sendable {
     }
 }
 
-/// What happened to a Quit or Force Quit request. Raw values go over the network.
-enum QuitOutcome: String, Codable {
-    case done
-    /// The process had already exited, or its pid now belongs to a different process.
-    case gone
-    case protected
-    case notAllowed = "not-allowed"
-    case failed
-}
-
 /// Quits processes on this Mac, for the local list and for paired Macs that are allowed to.
 @MainActor
 enum ProcessControl {
@@ -236,37 +199,6 @@ enum ProcessControl {
         }
         if kill(pid, force ? SIGKILL : SIGTERM) == 0 { return .done }
         return errno == ESRCH ? .gone : .failed
-    }
-}
-
-/// Where a process list comes from: this Mac, or a paired Mac over the network.
-@MainActor
-protocol ProcessSource: AnyObject {
-    var top: [ProcessEntry] { get }
-    /// True until there's something meaningful to show (CPU needs two samples).
-    var isMeasuring: Bool { get }
-    var grouped: Bool { get set }
-    /// Shown instead of the list, e.g. when the other Mac isn't connected.
-    var statusMessage: String? { get }
-    /// Why Quit isn't available, or nil when it is.
-    var quitUnavailableReason: String? { get }
-    /// The outcome of the last Quit, when it didn't simply work.
-    var quitMessage: String? { get }
-    /// Whether rows come from another Mac, so icons are looked up by bundle ID instead of pid.
-    var isRemote: Bool { get }
-    func quit(_ entry: ProcessEntry, force: Bool)
-}
-
-extension QuitOutcome {
-    /// Feedback for an outcome other than `.done`.
-    func message(for name: String, on host: String? = nil) -> String? {
-        switch self {
-        case .done: nil
-        case .gone: "\(name) had already quit."
-        case .protected: "\(name) can't be quit from here."
-        case .notAllowed: "\(host ?? "That Mac") doesn't allow this Mac to quit apps. Turn it on in LogMac settings there."
-        case .failed: "Couldn't quit \(name)."
-        }
     }
 }
 

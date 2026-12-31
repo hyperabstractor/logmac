@@ -1,7 +1,11 @@
 import Darwin
 import Foundation
+#if os(iOS)
+import UIKit
+#else
 import IOKit
 import SystemConfiguration
+#endif
 
 /// Describes a Mac to its paired peers. Only sent after authentication.
 struct DeviceInfo: Codable, Equatable {
@@ -23,6 +27,13 @@ struct DeviceInfo: Codable, Equatable {
         (product.split(separator: " ").last.map(String.init) ?? product).uppercased()
     }
 
+    #if os(iOS)
+    @MainActor
+    static func current(id: String) -> DeviceInfo {
+        let model = UIDevice.current.model
+        return DeviceInfo(id: id, name: "\(model) · \(id.prefix(4))", product: model, chip: "")
+    }
+    #else
     static func current(id: String) -> DeviceInfo {
         DeviceInfo(
             id: id,
@@ -69,6 +80,8 @@ struct DeviceInfo: Codable, Equatable {
         }
         return nil
     }
+
+    #endif
 
     static func isTailscale(address: String) -> Bool {
         var addr = in_addr()

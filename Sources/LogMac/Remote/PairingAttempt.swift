@@ -4,23 +4,23 @@ import Network
 import Observation
 
 /// The watching Mac's side of pairing: connect, check the server's commitment, show the code,
-/// and store the pairing only after both this user and the other Mac confirm.
+/// and store the pairing only after both this user and the other computer confirm.
 @MainActor
 @Observable
 final class PairingAttempt {
     enum Target {
         case discovered(RemoteMonitor.Discovered)
         /// A Tailscale name, IP, or LAN address typed in by the user.
-        case host(String)
+        case host(String, port: NWEndpoint.Port = RemoteProtocol.port)
         /// A specific endpoint, e.g. a loopback port in the self-test.
         case endpoint(NWEndpoint)
     }
 
     enum State: Equatable {
         case connecting
-        /// Show the code; the user compares it with the other Mac.
+        /// Show the code; the user compares it with the other computer.
         case confirm(code: String)
-        /// This user confirmed; waiting for the other Mac's user.
+        /// This user confirmed; waiting for the other computer's user.
         case waiting(code: String)
         case paired
         case cancelled
@@ -34,23 +34,23 @@ final class PairingAttempt {
 
         var message: String {
             switch self {
-            case .unreachable: "Couldn't reach that Mac. Check that LogMac is sharing there and the address is right."
+            case .unreachable: "Couldn't reach that computer. Check that LogMac is sharing there and the address is right."
             case .timedOut: "Pairing timed out. Try again."
-            case .connectionLost: "The connection to the other Mac closed. Try again."
-            case .notPairing: "Pairing isn't open on that Mac. Choose Pair new Mac there first."
-            case .busy: "That Mac is pairing with another Mac right now. Try again in a moment."
-            case .cancelledRemotely: "Pairing was cancelled on the other Mac. If the codes didn't match, try again."
-            case .verificationFailed: "The other Mac's response didn't check out, so pairing stopped. Try again."
-            case .isThisMac: "That's this Mac."
-            case .unexpectedDevice: "A different Mac answered at that address."
-            case .unexpectedResponse: "The other Mac sent something unexpected. Try again."
-            case .otherMacOutdated: "Update LogMac on the other Mac to pair."
-            case .thisMacOutdated: "Update LogMac on this Mac to pair."
+            case .connectionLost: "The connection to the other computer closed. Try again."
+            case .notPairing: "Open pairing on the computer first. On a Mac, choose Pair new Mac."
+            case .busy: "That computer is pairing with another device right now. Try again in a moment."
+            case .cancelledRemotely: "Pairing was cancelled on the other computer. If the codes didn't match, try again."
+            case .verificationFailed: "The other computer's response didn't check out, so pairing stopped. Try again."
+            case .isThisMac: "That's this device."
+            case .unexpectedDevice: "A different computer answered at that address."
+            case .unexpectedResponse: "The other computer sent something unexpected. Try again."
+            case .otherMacOutdated: "Update LogMac on the other computer to pair."
+            case .thisMacOutdated: "Update LogMac on this device to pair."
             }
         }
     }
 
-    /// Time to reach the other Mac and get its revealed nonce.
+    /// Time to reach the other computer and get its revealed nonce.
     static let connectTimeout: TimeInterval = 8
     /// Time for both people to compare codes and click Pair.
     static let confirmTimeout: TimeInterval = 2 * 60
@@ -67,6 +67,7 @@ final class PairingAttempt {
     @ObservationIgnored private let nonce = PairingCrypto.randomBytes()
     @ObservationIgnored private var expectedID: String?
     @ObservationIgnored private var step = Step.hello
+    @ObservationIgnored private var manualPort: UInt16?
     @ObservationIgnored private var challenge = Data()
     @ObservationIgnored private var serverKey = Data()
     @ObservationIgnored private var commit = Data()
@@ -89,8 +90,9 @@ final class PairingAttempt {
             expectedID = item.id
             manualHost = nil
             targetName = item.displayName
-        case let .host(host):
-            endpoint = .hostPort(host: NWEndpoint.Host(host), port: RemoteProtocol.port)
+        case let .host(host, port):
+            endpoint = .hostPort(host: NWEndpoint.Host(host), port: port)
+            manualPort = port == RemoteProtocol.port ? nil : port.rawValue
             manualHost = host
             targetName = host
         case let .endpoint(value):
@@ -175,13 +177,13 @@ final class PairingAttempt {
             confirmedThere = true
 
         case (.welcome, .confirm):
-            // Never store a pairing this user didn't confirm, or that the other Mac didn't confirm first.
+            // Never store a pairing this user didn't confirm, or that the other computer didn't confirm first.
             guard confirmedHere, confirmedThere, let token, let info = message.info, info.id == expectedID
             else { return fail(.unexpectedResponse) }
             step = .done
             state = .paired
             connection.close()
-            onPaired(PairedHost(info: info, token: token, manualHost: manualHost))
+            onPaired(PairedHost(info: info, token: token, manualHost: manualHost, port: manualPort))
 
         case (.error, _):
             let error: PairingError = switch message.reason {

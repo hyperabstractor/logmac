@@ -55,7 +55,15 @@ final class PairingStore {
 
     private func save() {
         guard let raw = try? JSONEncoder().encode(data) else { return }
+        #if os(iOS)
+        try? raw.write(to: url, options: [.atomic, .completeFileProtection])
+        var protectedURL = url
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try? protectedURL.setResourceValues(flags)
+        #else
         try? raw.write(to: url, options: .atomic)
+        #endif
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

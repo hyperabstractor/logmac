@@ -12,6 +12,8 @@ final class RemoteProcessSource: ProcessSource {
     /// Whether the other Mac lets this one quit its processes (sent with every list).
     private(set) var allowsQuit = false
     private(set) var quitMessage: String?
+    private(set) var quitReceipt: String?
+    @ObservationIgnored private var startGeneration = 0
 
     var grouped: Bool {
         didSet {
@@ -45,27 +47,43 @@ final class RemoteProcessSource: ProcessSource {
     }
 
     var quitUnavailableReason: String? {
-        guard let host, host.supportsQuit else { return "Update LogMac on the other Mac to quit its processes." }
-        return allowsQuit
-            ? nil
-            : "To quit apps here, turn on \"Can quit apps\" for this Mac in LogMac settings on \(host.info.displayName)."
+        guard let host, host.supportsQuit else { return "This computer only supports viewing processes." }
+        if allowsQuit { return nil }
+        if host.info.product.localizedCaseInsensitiveContains("Windows") {
+            return "Use the companion on the PC to allow this device to close apps for this connection."
+        }
+        return "To quit apps here, turn on \"Can quit apps\" for this device in LogMac settings on \(host.info.displayName)."
     }
 
     var isRemote: Bool { true }
 
     func start() {
+        startGeneration += 1
+        let generation = startGeneration
+        timer?.invalidate()
+        stopped = false
         host?.processSource = self
         request()
         // The other Mac's first sample has no CPU baseline; ask again quickly so the list doesn't sit empty.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, !self.stopped else { return }
+            guard let self, !self.stopped, self.startGeneration == generation else { return }
             self.request()
-            let timer = Timer(timeInterval: ProcessMonitor.interval, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: RemoteProtocol.statsInterval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.request() }
             }
             timer.tolerance = 0.3
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
+        }
+    }
+
+    func disconnected() {
+        hasReply = false
+        allowsQuit = false
+        top = []
+        if !pendingQuits.isEmpty {
+            quitMessage = "Connection lost. Check whether the process is still running."
+            pendingQuits.removeAll()
         }
     }
 
@@ -77,11 +95,17 @@ final class RemoteProcessSource: ProcessSource {
     }
 
     func quit(_ entry: ProcessEntry, force: Bool) {
+        quitMessage = nil
+        quitReceipt = nil
         guard quitUnavailableReason == nil, let counter = host?.requestQuit(entry, force: force) else {
-            quitMessage = quitUnavailableReason ?? "\(entry.name) couldn't be quit: the other Mac isn't connected."
+            quitMessage = quitUnavailableReason ?? "\(entry.name) couldn't be quit: the computer isn't connected."
             return
         }
         pendingQuits[counter] = entry.name
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, let name = self.pendingQuits.removeValue(forKey: counter) else { return }
+            self.quitMessage = "No response for " + name + ". Check the process list before retrying."
+        }
     }
 
     /// A verified list from the other Mac. Older or unrequested replies are ignored.
@@ -98,6 +122,7 @@ final class RemoteProcessSource: ProcessSource {
         guard let name = pendingQuits.removeValue(forKey: counter) else { return }
         quitMessage = outcome.message(for: name, on: host?.info.displayName)
         if outcome == .done {
+            quitReceipt = "Quit request accepted for " + name + "."
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.request() }
         }
     }

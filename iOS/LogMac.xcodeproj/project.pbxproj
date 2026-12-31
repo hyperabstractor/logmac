@@ -1,0 +1,333 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1AB200000000000000000000 /* DeviceInfo.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000000; };
+		1AB200000000000000000001 /* LineConnection.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000001; };
+		1AB200000000000000000002 /* PairingAttempt.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000002; };
+		1AB200000000000000000003 /* PairingStore.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000003; };
+		1AB200000000000000000004 /* RemoteHost.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000004; };
+		1AB200000000000000000005 /* RemoteMonitor.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000005; };
+		1AB200000000000000000006 /* RemoteProcessSource.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000006; };
+		1AB200000000000000000007 /* RemoteProtocol.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000007; };
+		1AB200000000000000000008 /* ViewerModels.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000008; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+CC0000000000000000000002 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ViewerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1AB100000000000000000000 /* DeviceInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/DeviceInfo.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000001 /* LineConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/LineConnection.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000002 /* PairingAttempt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/PairingAttempt.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000003 /* PairingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/PairingStore.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000004 /* RemoteHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteHost.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000005 /* RemoteMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteMonitor.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000006 /* RemoteProcessSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteProcessSource.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000007 /* RemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteProtocol.swift"; sourceTree = "<group>"; };
+		1AB100000000000000000008 /* ViewerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/ViewerModels.swift"; sourceTree = "<group>"; };
+		4E1D00000000000000001000 /* LogMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LogMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4E1D00000000000000001002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+CC0000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = ViewerTests; sourceTree = "<group>"; };
+		4E1D00000000000000001001 /* LogMac */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LogMac;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4E1D00000000000000001003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4E1D00000000000000001004 = {
+			isa = PBXGroup;
+			children = (
+				CC0000000000000000000001,
+				1AB100000000000000000000 /* DeviceInfo.swift */,
+				1AB100000000000000000001 /* LineConnection.swift */,
+				1AB100000000000000000002 /* PairingAttempt.swift */,
+				1AB100000000000000000003 /* PairingStore.swift */,
+				1AB100000000000000000004 /* RemoteHost.swift */,
+				1AB100000000000000000005 /* RemoteMonitor.swift */,
+				1AB100000000000000000006 /* RemoteProcessSource.swift */,
+				1AB100000000000000000007 /* RemoteProtocol.swift */,
+				1AB100000000000000000008 /* ViewerModels.swift */,
+				4E1D00000000000000001001 /* LogMac */,
+				4E1D00000000000000001002 /* Info.plist */,
+				4E1D00000000000000001005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4E1D00000000000000001005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CC0000000000000000000002,
+				4E1D00000000000000001000 /* LogMac.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+CC0000000000000000000003 = {
+    isa = PBXNativeTarget;
+    buildConfigurationList = CC0000000000000000000004;
+    buildPhases = (CC0000000000000000000005,);
+    dependencies = (CC0000000000000000000006,);
+    fileSystemSynchronizedGroups = (CC0000000000000000000001,);
+    name = ViewerTests;
+    productName = ViewerTests;
+    productReference = CC0000000000000000000002;
+    productType = "com.apple.product-type.bundle.ui-testing";
+};
+CC0000000000000000000006 = {isa = PBXTargetDependency; target = 4E1D00000000000000001006; };
+		4E1D00000000000000001006 /* LogMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4E1D00000000000000001007 /* Build configuration list for PBXNativeTarget "LogMac" */;
+			buildPhases = (
+				4E1D00000000000000001008 /* Sources */,
+				4E1D00000000000000001003 /* Frameworks */,
+				4E1D00000000000000001009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4E1D00000000000000001001 /* LogMac */,
+			);
+			name = LogMac;
+			packageProductDependencies = (
+			);
+			productName = LogMac;
+			productReference = 4E1D00000000000000001000 /* LogMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4E1D0000000000000000100A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					4E1D00000000000000001006 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = 4E1D0000000000000000100B /* Build configuration list for PBXProject "LogMac" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4E1D00000000000000001004;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4E1D00000000000000001005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CC0000000000000000000003,
+				4E1D00000000000000001006 /* LogMac */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4E1D00000000000000001009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+CC0000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		4E1D00000000000000001008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1AB200000000000000000000 /* DeviceInfo.swift */,
+				1AB200000000000000000001 /* LineConnection.swift */,
+				1AB200000000000000000002 /* PairingAttempt.swift */,
+				1AB200000000000000000003 /* PairingStore.swift */,
+				1AB200000000000000000004 /* RemoteHost.swift */,
+				1AB200000000000000000005 /* RemoteMonitor.swift */,
+				1AB200000000000000000006 /* RemoteProcessSource.swift */,
+				1AB200000000000000000007 /* RemoteProtocol.swift */,
+				1AB200000000000000000008 /* ViewerModels.swift */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+CC0000000000000000000008 = {
+    isa = XCBuildConfiguration;
+    buildSettings = {
+        GENERATE_INFOPLIST_FILE = YES;
+        PRODUCT_BUNDLE_IDENTIFIER = app.logmac.viewer.tests;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        TARGETED_DEVICE_FAMILY = "1,2";
+        TEST_TARGET_NAME = LogMac;
+    };
+    name = Release;
+};
+CC0000000000000000000007 = {
+    isa = XCBuildConfiguration;
+    buildSettings = {
+        GENERATE_INFOPLIST_FILE = YES;
+        PRODUCT_BUNDLE_IDENTIFIER = app.logmac.viewer.tests;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        TARGETED_DEVICE_FAMILY = "1,2";
+        TEST_TARGET_NAME = LogMac;
+    };
+    name = Debug;
+};
+		4E1D0000000000000000100F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4E1D00000000000000001010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4E1D00000000000000001011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = LogMac;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = app.logmac.viewer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		4E1D00000000000000001012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = LogMac;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = app.logmac.viewer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+CC0000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (CC0000000000000000000007, CC0000000000000000000008,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		4E1D00000000000000001007 /* Build configuration list for PBXNativeTarget "LogMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E1D00000000000000001011 /* Debug */,
+				4E1D00000000000000001012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4E1D0000000000000000100B /* Build configuration list for PBXProject "LogMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E1D0000000000000000100F /* Debug */,
+				4E1D00000000000000001010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+
+
+
+	};
+	rootObject = 4E1D0000000000000000100A /* Project object */;
+}

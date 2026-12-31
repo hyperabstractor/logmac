@@ -34,8 +34,14 @@ final class RemoteMonitor {
     var deviceID: String { store.data.deviceID }
 
     func start() {
-        startBrowser()
-        for host in hosts { host.connect() }
+        if browser == nil { startBrowser() }
+        for host in hosts { host.resume() }
+    }
+
+    func suspend() {
+        browser?.cancel()
+        browser = nil
+        for host in hosts { host.stop() }
     }
 
     func bonjourEndpoint(for id: String) -> NWEndpoint? {

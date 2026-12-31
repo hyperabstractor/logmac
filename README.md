@@ -104,3 +104,34 @@ old clients and servers, a tampered commit or reveal, an early `welcome`, and a 
 ## License
 
 [MIT](LICENSE)
+
+## LogMac for iPhone and iPad
+
+Open [the mobile project](iOS/LogMac.xcodeproj) in Xcode, select the LogMac scheme,
+choose your development team and run on iOS or iPadOS 17 or later. Both device layouts
+use the same SwiftUI app and share the Mac viewer’s networking, pairing and process code.
+
+1. On the Mac, enable **Share this Mac’s stats** and select **Pair new Mac**.
+   For the Windows companion, type `p` in its console.
+2. In the mobile viewer, allow local network access, tap **Add computer**, and choose a
+   nearby Mac or enter a local or Tailscale address. IPv4 and DNS names accept a custom
+   port, such as `studio.local:47474`.
+3. Confirm that the six digits match on both screens before approving. Each phone or
+   tablet pairs separately. Connections pause in the background and resume when active.
+4. Tap **CPU** or **Memory** to inspect the busiest processes. The group switch folds
+   app helpers together. CPU usage is measured per core.
+5. To let this device quit apps, enable **Can quit apps** for that viewer on the Mac.
+   On Windows type `l` and then `allow N` for the connected viewer number. Tap the close
+   icon on a process and confirm the displayed app, PID and computer. Only a normal quit
+   is requested. Check the host for save prompts. Removing a computer on the mobile
+   device forgets its local pairing. Revoke the viewer on the host to remove its access.
+
+Use Tailscale for private transport. Process names and stats can be visible to other
+participants on an unencrypted network. The app does not collect phone or tablet metrics.
+
+### Testing
+
+Run the LogMac scheme’s ViewerTests on an iPhone and iPad simulator. The suite uses a
+loopback peer with temporary pairings and a fictional process to check code comparison,
+authentication, live sampling, CPU and memory navigation, cancellation, signed Quit and
+read-only mode. Run `swift run LogMac --selftest` on the Mac for the host-side checks.
