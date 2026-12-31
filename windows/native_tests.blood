@@ -51,3 +51,32 @@ test "a low-order peer key is refused (Windows)" {
 test "DPAPI round trip (Windows)" {
     assert if std.os.target() is .Windows { provide { Native } { dpapi_round_trip() } } else { true }
 }
+
+test "legacy pairings begin read-only and a saved grant follows just the paired ID" {
+    let legacy = """
+    {"deviceID":"pc","viewers":[{"id":"a","name":"iPhone","pairedAt":"then","token":"one"},{"id":"b","name":"iPhone","pairedAt":"now","token":"two"}]}
+    """
+    let s = Store { path: "pairings.json", data: std.json.decode<StoreData>(legacy)? }
+    assert !s.can_quit(.Some("a")) && !s.can_quit(.Some("b"))
+    provide { std.sys.MemFs } {
+        s.set_quit(0, true)?
+        let data = std.json.decode_bytes<StoreData>(std.sys.Fs.read(s.path)?)?
+        let reopened = Store { path: s.path.clone(), data: data }
+        assert reopened.can_quit(.Some("a")) && !reopened.can_quit(.Some("b"))
+        assert !reopened.can_quit(.None) && !reopened.can_quit(.Some("unknown"))
+        assert reopened.data.viewers[0].token == "one" && reopened.data.viewers[1].token == "two"
+        reopened.set_quit(0, false)?
+        assert !reopened.can_quit(.Some("a"))
+        reopened.remove("a")?
+        assert reopened.data.viewers.len() == 1 && !reopened.can_quit(.Some("b"))
+    }
+}
+
+test "failure to write does not change active permissions" {
+    let viewer = Viewer { id: "a", name: "iPhone", token: "", paired_at: "" }
+    let s = Store { path: "missing/pairings.json", data: StoreData { device_id: "pc", viewers: [viewer] } }
+    provide { std.sys.MemFs } {
+        let failed = try { s.set_quit(0, true)?; false } catch { std.sys.IoError { .. } => true }
+        assert failed && !s.can_quit(.Some("a"))
+    }
+}

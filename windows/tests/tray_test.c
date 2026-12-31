@@ -84,6 +84,13 @@ static void shell_test(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--shell")) shell_test();
-    else { render(96); render(144); render(192); }
+    else {
+        lm_tray_begin(0, 0, 0, 0, 0);
+        lm_tray_device((uint8_t*)"Phone", 5, DEVICE_CAN_QUIT);
+        assert(building.panel.online == 0 && building.devices[0].state == DEVICE_CAN_QUIT);
+        lm_tray_device((uint8_t*)"Tablet", 6, DEVICE_ONLINE | DEVICE_CAN_QUIT);
+        assert(building.panel.online == 1 && building.panel.paired == 2);
+        render(96); render(144); render(192);
+    }
     return 0;
 }

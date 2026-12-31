@@ -3,7 +3,7 @@ namespace logmac
 const HELP: str = """
 Commands: p  pair a device       y / n  the codes match / don't match
           l  list paired devices  r N   remove device N
-          allow N / deny N  enable / disable normal app close for that connected viewer until disconnect
+          allow N / deny N  enable / disable normal app close for paired device N
           q  quit
 """
 
@@ -114,7 +114,9 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
             say("No paired devices.")
         }
         for i in 0..s.store.data.viewers.len() {
-            say("  ${i + 1}  ${s.store.data.viewers[i].name}")
+            let v = s.store.data.viewers[i]
+            let permission = if v.allows_quit { "Can quit apps" } else { "Read-only" }
+            say("  ${i + 1}  ${v.name}  ($permission)")
         }
     } else if cmd.starts_with("allow ") || cmd.starts_with("deny ") {
         let enable = cmd.starts_with("allow ")
@@ -124,21 +126,18 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
             return true
         }
         let v = s.store.data.viewers[n - 1].clone()
-        let changed = false
-        for fd in s.sessions.keys_view().to_vec() {
-            let held = s.sessions.remove(fd)
-            let .Some(c) = held else { continue }
-            if c.viewer is .Some(id) && id == v.id {
-                c.allow_close = enable
-                c.listed = Map.new()
-                changed = true
-            }
-            s.sessions.insert(fd, move c)
+        let saved = try {
+            s.store.set_quit(n - 1, enable)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if !saved {
+            Native.tray_save_error()
+            say("Couldn't save ${s.store.path}. Permission unchanged.")
+            return true
         }
-        if !changed {
-            say("That device is not connected.")
-        } else if enable {
-            say("Allowed ${v.name} to close apps until disconnect.")
+        s.reset_viewer_sessions(v.id, false, now)
+        if enable {
+            say("Allowed ${v.name} to close apps until revoked.")
         } else {
             say("Disabled app closing for ${v.name}.")
         }
@@ -154,6 +153,7 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
             true
         } catch { std.sys.IoError { .. } => false }
         if !removed {
+            Native.tray_save_error()
             say("Couldn't save ${s.store.path}.")
             return true
         }

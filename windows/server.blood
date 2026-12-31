@@ -43,7 +43,6 @@ pub struct Session {
     /// Send what is queued, then close.
     pub closing: bool = false
     pub last_processes: u64 = 0
-    pub allow_close: bool = false
     pub last_quit: u64 = 0
     pub listed: Map<u32, u64> = Map.new()
 }
@@ -149,7 +148,7 @@ pub fn Server.handle(mut s: Server, fd: i32, mut c: Session, line: [u8], now: u6
         if m.kind == "processes" {
             s.send_processes(mut c, m, now)
         } else if m.kind == "quit" {
-            c.request_close(m, now)
+            c.request_close(s.store, m, now)
         }
         return
     }
@@ -268,8 +267,27 @@ pub fn Server.finish_pairing(mut s: Server, mut c: Session, now: u64) needs { Na
     s.pending = .None
     s.window_until = 0
     c.pairing = .None
+    // A replacement pairing must never grant privileges to an older session with the same ID.
+    s.reset_viewer_sessions(p.peer_id, true, now)
     say("Paired with ${p.name}.")
     s.welcome(mut c, p.peer_id, p.token)
+}
+
+/// Require a fresh process list on permission changes. Retire old credentials on re-pair.
+pub fn Server.reset_viewer_sessions(mut s: Server, id: str, retire: bool, now: u64) {
+    for fd in s.sessions.keys_view().to_vec() {
+        let held = s.sessions.remove(fd)
+        let .Some(c) = held else { continue }
+        if c.viewer is .Some(peer) && peer == id {
+            c.listed = Map.new()
+            if retire {
+                c.closing = true
+                c.deadline = now
+                c.outbox.clear()
+            }
+        }
+        s.sessions.insert(fd, move c)
+    }
 }
 
 /// Drops the pairing on `c`. An empty `reason` closes without a message.
@@ -305,6 +323,7 @@ pub fn Server.send_processes(mut s: Server, mut c: Session, m: Message, now: u64
     if n < 0 {
         return
     }
+    let allowed = s.store.can_quit(c.viewer)
     c.listed = Map.new()
     let rows: Vec<ProcessEntry> = []
     let limit = std.num.min(n.to_u32(), PROCESS_LIMIT)
@@ -314,7 +333,7 @@ pub fn Server.send_processes(mut s: Server, mut c: Session, m: Message, now: u64
             continue
         }
         let path = process_text(i, 1)
-        if c.allow_close {
+        if allowed {
             c.listed.insert(raw.pid, raw.start_time)
         }
         rows.push(ProcessEntry {
@@ -339,7 +358,7 @@ pub fn Server.send_processes(mut s: Server, mut c: Session, m: Message, now: u64
         counter: .Some(counter),
         payload: .Some(b64(payload)),
         has_cpu: .Some(has_cpu != 0),
-        allows_quit: .Some(c.allow_close),
+        allows_quit: .Some(allowed),
     })
 }
 

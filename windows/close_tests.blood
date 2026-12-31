@@ -9,33 +9,35 @@ priv fn guarded_close() -> bool needs { Native } fails { CryptoError } {
     // Only PID 1 is used in this test. The native layer always protects it.
     let c = Session.open(1, "test")?
     c.outbox.clear()
+    let viewer = Viewer { id: "test", name: "phone", token: "", paired_at: "" }
+    let store = Store { path: "", data: StoreData { device_id: "pc", viewers: [viewer] } }
     c.viewer = .Some("test")
     c.token = random_bytes(KEY_LEN)?
     let m = Message { kind: "quit", counter: .Some(3), pid: .Some(1), start_time: .Some(1234), force: .Some(false), proof: .Some(b64(c.token)) }
-    c.request_close(m, 100)
+    c.request_close(store, m, 100)
     if c.last_quit != 0 || c.outbox.len() != 0 { return false }
     m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 3, 1, 1234))?))
-    c.request_close(m, 100)
+    c.request_close(store, m, 100)
     if c.last_quit != 3 || !(c.outbox.to_str() ?? "").contains("not-allowed") { return false }
     c.outbox.clear()
-    c.allow_close = true
-    c.request_close(m, 100)
+    store.data.viewers[0].allows_quit = true
+    c.request_close(store, m, 100)
     if c.outbox.len() != 0 { return false }
     m.counter = .Some(4)
     m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 4, 1, 1234))?))
     m.force = .Some(true)
-    c.request_close(m, 100)
+    c.request_close(store, m, 100)
     if c.last_quit != 3 || c.outbox.len() != 0 { return false }
     m.force = .Some(false)
     c.last_processes = 50
     c.listed.insert(1, 2345)
-    c.request_close(m, 100)
+    c.request_close(store, m, 100)
     if !(c.outbox.to_str() ?? "").contains("gone") { return false }
     c.outbox.clear()
     c.listed.insert(1, 1234)
     m.counter = .Some(5)
     m.proof = .Some(b64(hmac(c.token, quit_bytes(c.challenge, 5, 1, 1234))?))
-    c.request_close(m, 100)
+    c.request_close(store, m, 100)
     (c.outbox.to_str() ?? "").contains("protected")
 }
 

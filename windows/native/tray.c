@@ -27,6 +27,7 @@ typedef struct {
 #define REFRESH (WM_APP + 2)
 #define OPEN_PANEL (WM_APP + 3)
 #define TRAY_EXIT (WM_APP + 4)
+#define SAVE_ERROR (WM_APP + 5)
 #define MAX_DEVICES 256
 #define ID_PANEL 1
 #define ID_PAIR 2
@@ -34,6 +35,7 @@ typedef struct {
 #define ID_ALLOW 1000
 #define ID_REMOVE 2000
 
+enum { DEVICE_ONLINE = 1, DEVICE_CAN_QUIT = 2 };
 typedef struct { WCHAR name[128]; unsigned state; } Device;
 typedef struct {
     TrayView panel;
@@ -102,7 +104,7 @@ void lm_tray_begin(double cpu, uint64_t used, uint64_t total, int64_t disk, int6
 
 void lm_tray_device(const uint8_t *name, size_t len, uint32_t state) {
     TrayView *v = &building.panel;
-    if (state) v->online++;
+    if (state & DEVICE_ONLINE) v->online++;
     int i = v->paired++;
     if (i >= MAX_DEVICES) return;
     Device *d = &building.devices[i];
@@ -196,10 +198,10 @@ static void open_menu(POINT pt, BOOL root) {
         for (WCHAR *s = d.name; *s; ++s) if (*s == '&') *s = 0xFF06;
         WCHAR label[192];
         swprintf_s(label, ARRAYSIZE(label), L"%d. %ls   \x00b7   %ls", i + 1, d.name,
-                   d.state ? L"Connected" : L"Offline");
+                   (d.state & DEVICE_ONLINE) ? L"Connected" : L"Offline");
         HMENU sub = CreatePopupMenu();
-        AppendMenuW(sub, MF_STRING | (!d.state ? MF_GRAYED : 0) | (d.state == 2 ? MF_CHECKED : 0),
-                    ID_ALLOW + i, L"Can quit apps this connection");
+        AppendMenuW(sub, MF_STRING | (d.state & DEVICE_CAN_QUIT ? MF_CHECKED : 0),
+                    ID_ALLOW + i, L"Can quit apps");
         AppendMenuW(sub, MF_STRING, ID_REMOVE + i, L"Remove pairing\x2026");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, label);
     }
@@ -217,7 +219,7 @@ static void open_menu(POINT pt, BOOL root) {
         if (action == ID_PAIR) pair_action();
         else if (action >= ID_ALLOW && action < ID_ALLOW + count) {
             int i = action - ID_ALLOW;
-            send_action(revision, shown.devices[i].state == 2 ? "deny" : "allow", i + 1);
+            send_action(revision, shown.devices[i].state & DEVICE_CAN_QUIT ? "deny" : "allow", i + 1);
         } else if (action >= ID_REMOVE && action < ID_REMOVE + count) {
             int i = action - ID_REMOVE;
             WCHAR question[256];
@@ -268,6 +270,10 @@ static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == taskbar_created && taskbar_created) { add_icon(); return 0; }
     switch (msg) {
     case WM_TIMER: if (wp == 1) add_icon(); return 0;
+    case SAVE_ERROR:
+        MessageBoxW(hwnd, L"Could not save the device settings. The previous permissions are still in effect.",
+                    L"LogMac", MB_OK | MB_ICONERROR);
+        return 0;
     case REFRESH: refresh(); return 0;
     case OPEN_PANEL: show_panel(); return 0;
     case TRAY_EVENT:
@@ -430,6 +436,10 @@ void lm_tray_stop(void) {
     PostMessageW(panel, TRAY_EXIT, 0, 0);
     WaitForSingleObject(ui_thread, 2000);
     CloseHandle(ui_thread);
+}
+
+void lm_tray_save_error(void) {
+    if (panel) PostMessageW(panel, SAVE_ERROR, 0, 0);
 }
 
 void lm_tray_error(const uint8_t *message, size_t len) {

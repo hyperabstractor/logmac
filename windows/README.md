@@ -54,9 +54,11 @@ but does not encrypt the stream itself. Use Tailscale for transport encryption.
 
 ## Closing an app
 
-Each connection starts read-only. Select a connected viewer under **Devices** and
-toggle **Can quit apps this connection**. Disconnecting resets the permission.
-Only grant it to a known device. In console mode use `allow 1` or `deny 1` for viewer 1.
+Pairings start read-only. In the tray, choose **Devices** → the paired viewer →
+**Can quit apps** to grant or revoke permission, even while the viewer is offline.
+The setting survives reconnects and restarts. Removing or replacing the pairing
+clears the grant. In console mode, use `l` to check permissions and `allow 1` or
+`deny 1` to change the first viewer’s permission.
 
 The companion checks the request signature, counter, recent list, process ID and start
 time. The Windows adapter in `native/close.c` limits requests to the same user and

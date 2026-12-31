@@ -12,7 +12,7 @@ pub fn quit_bytes(challenge: [u8], counter: u64, pid: u32, started: u64) -> Vec<
     std.bytes.Bytes.into_vec(move out)
 }
 
-pub fn Session.request_close(mut c: Session, m: Message, now: u64) needs { Native } {
+pub fn Session.request_close(mut c: Session, store: Store, m: Message, now: u64) needs { Native } {
     let .Some(counter) = m.counter else { return }
     let .Some(pid) = m.pid else { return }
     let .Some(started) = m.start_time else { return }
@@ -25,7 +25,7 @@ pub fn Session.request_close(mut c: Session, m: Message, now: u64) needs { Nativ
         return
     }
     c.last_quit = counter
-    let outcome = if !c.allow_close {
+    let outcome = if !store.can_quit(c.viewer) {
         "not-allowed"
     } else if c.last_processes == 0 || now - c.last_processes > 10 * SECOND || (c.listed.lookup(pid) ?? 0) != started || started == 0 {
         "gone"

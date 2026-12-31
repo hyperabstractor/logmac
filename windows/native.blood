@@ -24,6 +24,7 @@ pub extern service Native {
     fn tray_activate() -> i32 = "lm_tray_activate"
     fn tray_start(name: [u8], chip: [u8], address: [u8]) -> i32 = "lm_tray_start"
     fn tray_stop() = "lm_tray_stop"
+    fn tray_save_error() = "lm_tray_save_error"
     fn tray_error(message: [u8]) = "lm_tray_error"
     fn tray_begin(cpu: f64, mem_used: u64, mem_total: u64, disk_used: i64, disk_total: i64) = "lm_tray_begin"
     fn tray_device(name: [u8], state: u32) = "lm_tray_device"

@@ -56,13 +56,20 @@ test "tray shows one state per viewer even with multiple connections" {
     let stats = Stats { values: Values { cpu: .None, ram: 0.0, ssd: 0.0 }, mem_used: 0, mem_total: 0, disk_used: 0, disk_total: 0 }
     let s = Server { store: store, info: DeviceInfo { id: "pc", tailscale_ip: .None }, sessions: Map.new(), stats: stats }
     let c = Session { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), challenge: [], private_key: [], public_key: [], nonce: [], deadline: 0, viewer: .Some("phone") }
-    assert s.viewer_state("phone") == 0
+    let phone = Viewer { id: "phone", name: "iPhone", token: "", paired_at: "" }
+    assert s.viewer_state(phone) == 0
+    c.listed.insert(42, 100)
     s.sessions.insert(1, c.clone())
-    assert s.viewer_state("phone") == 1 && s.viewer_state("tablet") == 0
-    c.allow_close = true
-    s.sessions.insert(2, c.clone())
-    assert s.viewer_state("phone") == 2
-    c.closing = true
+    assert s.viewer_state(phone) == 1
+    phone.allows_quit = true
     s.sessions.insert(2, move c)
-    assert s.viewer_state("phone") == 1
+    assert s.viewer_state(phone) == 3
+    s.reset_viewer_sessions("phone", false, 10)
+    for fd in s.sessions.keys_view() {
+        if s.sessions.get_view(fd) is .Some(session) {
+            assert session.listed.lookup(42) is .None && !session.closing
+        }
+    }
+    s.reset_viewer_sessions("phone", true, 20)
+    assert s.viewer_state(phone) == 2
 }
