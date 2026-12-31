@@ -1,0 +1,29 @@
+namespace logmac
+
+/// One entry per paired device, even when it has more than one connection.
+pub fn Server.viewer_state(s: Server, id: str) -> u32 {
+    let state: u32 = 0
+    for fd in s.sessions.keys_view() {
+        if s.sessions.get_view(fd) is .Some(c) && (c.viewer is .Some(viewer)) && viewer == id && !c.closing {
+            if c.allow_close {
+                return 2
+            }
+            state = 1
+        }
+    }
+    state
+}
+
+/// Copy just the display data to the Windows UI. Never include pairing secrets or sockets.
+pub fn Server.publish_tray(s: Server) needs { Native } {
+    let stats = s.stats
+    Native.tray_begin(stats.values.cpu ?? -1.0, stats.mem_used, stats.mem_total, stats.disk_used, stats.disk_total)
+    for v in s.store.data.viewers {
+        Native.tray_device(v.name, s.viewer_state(v.id))
+    }
+    if s.pending is .Some(fd) && (s.sessions.get_view(fd) is .Some(c)) && (c.pairing is .Some(p)) {
+        Native.tray_publish(s.revision, if s.confirmed_here { 3 } else { 2 }, p.name, p.code)
+    } else {
+        Native.tray_publish(s.revision, if s.window_until == 0 { 0 } else { 1 }, "", "")
+    }
+}

@@ -21,6 +21,14 @@ pub struct RawProcess {
 
 /// `native/win.c`: CNG and DPAPI for crypto, Win32 for counters and console input.
 pub extern service Native {
+    fn tray_activate() -> i32 = "lm_tray_activate"
+    fn tray_start(name: [u8], chip: [u8], address: [u8]) -> i32 = "lm_tray_start"
+    fn tray_stop() = "lm_tray_stop"
+    fn tray_error(message: [u8]) = "lm_tray_error"
+    fn tray_begin(cpu: f64, mem_used: u64, mem_total: u64, disk_used: i64, disk_total: i64) = "lm_tray_begin"
+    fn tray_device(name: [u8], state: u32) = "lm_tray_device"
+    fn tray_publish(revision: u64, pairing: u32, peer: [u8], code: [u8]) = "lm_tray_publish"
+    fn tray_command(revision: u64, mut output: [u8]) -> i32 = "lm_tray_command"
     fn close_app(pid: u32, started: u64) -> i32 = "lm_close_app"
     fn random(mut out: [u8]) -> i32 = "lm_random"
     fn sha256(data: [u8], mut out: [u8]) -> i32 = "lm_sha256"
@@ -35,6 +43,7 @@ pub extern service Native {
     fn process_at(i: u32, mut out: RawProcess) -> i32 = "lm_process_at"
     fn process_text(i: u32, path: u32, mut out: [u8]) -> i32 = "lm_process_text"
     fn info(what: u32, mut out: [u8]) -> i32 = "lm_info"
+    fn attach_console() = "lm_attach_console"
     fn input_start() -> i32 = "lm_input_start"
     fn input_line(mut out: [u8]) -> i32 = "lm_input_line"
 }

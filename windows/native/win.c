@@ -455,6 +455,11 @@ static DWORD WINAPI read_input(LPVOID unused) {
     return 0;
 }
 
+void lm_attach_console(void) {
+    // The GUI subsystem supplies no console of its own. Preserve pipes for scripting.
+    if (!GetStdHandle(STD_INPUT_HANDLE)) AttachConsole(ATTACH_PARENT_PROCESS);
+}
+
 int32_t lm_input_start(void) {
     SetConsoleOutputCP(CP_UTF8);
     InitializeCriticalSection(&input_lock);

@@ -81,6 +81,7 @@ pub fn Server.settle(mut s: Server, mut poll: std.sys.Poller, fd: i32, move c: S
         say("The other device disconnected before pairing finished.")
     }
     if c.viewer is .Some(id) {
+        s.revision += 1
         say("Disconnected: ${s.viewer_name(id)}")
     }
     std.sys.Poll.deregister(mut poll, fd) ?? ()
@@ -150,6 +151,7 @@ pub fn Server.on_client(mut s: Server, mut poll: std.sys.Poller, fd: i32, ev: st
 /// Timers: drops idle connections, expires pairing, and sends stats when `broadcast`.
 pub fn Server.tick(mut s: Server, mut poll: std.sys.Poller, broadcast: bool, now: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Stdio } {
     if s.window_until != 0 && s.window_until <= now && s.pending is .None {
+        s.revision += 1
         s.window_until = 0
         say("Pairing closed. Type p to open it again.")
     }

@@ -42,3 +42,27 @@ test "options" {
     let refused = try { Options.parse(["--port", "0"])?; false } catch { UsageError.Bad { .. } => true }
     assert refused
 }
+
+test "tray is default and console remains available" {
+    let tray = Options.parse(["--listen", "192.0.2.10"])?
+    assert tray.tray && !tray.pair && tray.listen == "192.0.2.10"
+    let console = Options.parse(["--console", "--pair"])?
+    assert !console.tray && console.pair
+    assert Options.parse(["--tray"])?.tray
+}
+
+test "tray shows one state per viewer even with multiple connections" {
+    let store = Store { path: "", data: StoreData { device_id: "pc" } }
+    let stats = Stats { values: Values { cpu: .None, ram: 0.0, ssd: 0.0 }, mem_used: 0, mem_total: 0, disk_used: 0, disk_total: 0 }
+    let s = Server { store: store, info: DeviceInfo { id: "pc", tailscale_ip: .None }, sessions: Map.new(), stats: stats }
+    let c = Session { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), challenge: [], private_key: [], public_key: [], nonce: [], deadline: 0, viewer: .Some("phone") }
+    assert s.viewer_state("phone") == 0
+    s.sessions.insert(1, c.clone())
+    assert s.viewer_state("phone") == 1 && s.viewer_state("tablet") == 0
+    c.allow_close = true
+    s.sessions.insert(2, c.clone())
+    assert s.viewer_state("phone") == 2
+    c.closing = true
+    s.sessions.insert(2, move c)
+    assert s.viewer_state("phone") == 1
+}

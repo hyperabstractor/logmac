@@ -10,7 +10,9 @@ Commands: p  pair a device       y / n  the codes match / don't match
 const USAGE: str = """
 LogMac Companion: shares this PC's CPU, memory and disk use with paired LogMac devices.
 
-usage: logmac [--pair] [--listen ADDRESS] [--port PORT]
+usage: logmac [--tray | --console] [--pair] [--listen ADDRESS] [--port PORT]
+  --tray            run as a Windows notification icon (default)
+  --console         use terminal commands instead
   --pair            open pairing for 5 minutes at start
   --listen ADDRESS  IPv4 address to listen on (default 0.0.0.0)
   --port PORT       default 47474, the port LogMac connects to
@@ -18,6 +20,7 @@ Pairings are kept in %APPDATA%\\LogMac, or in LOGMAC_DATA_DIR when set.
 """
 
 pub struct Options {
+    pub tray: bool = true
     pub pair: bool = false
     pub help: bool = false
     pub listen: str = "0.0.0.0"
@@ -34,7 +37,11 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
     while i < args.len {
         let arg = args[i]
         let value = if i + 1 < args.len { args[i + 1].clone() } else { "" }
-        if arg == "--pair" {
+        if arg == "--tray" {
+            o.tray = true
+        } else if arg == "--console" {
+            o.tray = false
+        } else if arg == "--pair" {
             o.pair = true
         } else if arg == "--help" || arg == "-h" {
             o.help = true
@@ -76,7 +83,12 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
     if cmd == "q" {
         return false
     }
-    if cmd == "p" {
+    if cmd == "stop" {
+        s.window_until = 0
+        if s.pending.is_some() {
+            return s.command(mut poll, "n", now)
+        }
+    } else if cmd == "p" {
         s.window_until = now + PAIRING_WINDOW
         s.failed = 0
         say("Pairing is open for 5 minutes. In LogMac on the other device, add this PC by address.")
@@ -158,10 +170,11 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
     true
 }
 
-pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: bool) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     let ready = Vec.with_capacity(std.sys.POLL_BATCH)
     let next_stats: u64 = 0
+    let published: u64 = 0
     let input: Vec<u8> = Vec.filled(256, 0)
     loop {
         // Wakes for sockets at once; the timeout only paces timers and typed commands.
@@ -180,9 +193,16 @@ pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32) needs 
             s.sample()
         }
         s.tick(mut poll, due, now)
-        let n = Native.input_line(mut input)
-        if n >= 0 && !s.command(mut poll, text_of(input, n), now) {
-            break
+        if tray && (due || published != s.revision) {
+            s.publish_tray()
+            published = s.revision
+        }
+        let n = if tray { Native.tray_command(s.revision, mut input) } else { Native.input_line(mut input) }
+        if n >= 0 {
+            if !s.command(mut poll, text_of(input, n), now) {
+                break
+            }
+            s.revision += 1
         }
     }
 }
@@ -219,13 +239,18 @@ priv fn start(o: Options) -> u8 needs { Native, std.sys.Env, std.sys.Poll, std.s
         say("Tailscale address: $tailscale")
     }
     say(HELP.trim())
-    if Native.input_start() != 0 {
+    if o.tray {
+        if Native.tray_start(s.info.name, s.info.chip, "${o.listen}:${o.port}") != 0 {
+            fail CryptoError.Failed
+        }
+    } else if Native.input_start() != 0 {
         fail CryptoError.Failed
     }
+    defer { if o.tray { Native.tray_stop() } }
     if o.pair {
         let _ = s.command(mut poll, "p", std.sys.Clock.now())
     }
-    s.run(mut poll, listener)?
+    s.run(mut poll, listener, o.tray)?
     0
 }
 
@@ -237,11 +262,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Stdi
         },
     }
     let .Some(o) = parsed else { return 2 }
+    if !o.tray || o.help { provide { Native } { Native.attach_console() } }
     if o.help {
         say(USAGE.trim())
         return 0
     }
-    try { provide { Native } { start(o)? } } catch {
+    if o.tray && (provide { Native } { Native.tray_activate() != 0 }) {
+        return 0
+    }
+    let status: u8 = try { provide { Native } { start(o)? } } catch {
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("logmac: I/O error ${std.text.show(kind)} $path")
             1
@@ -259,4 +288,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Stdi
             2
         },
     }
+    if o.tray && status != 0 {
+        provide { Native } {
+            Native.tray_error("LogMac could not start or lost its connection. Check that ${o.listen}:${o.port} is available and your pairing file is accessible.")
+        }
+    }
+    status
 }

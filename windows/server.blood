@@ -20,6 +20,7 @@ pub const PROCESS_LIMIT: u32 = 12
 pub const LISTENER: u64 = 9223372036854775808
 
 pub struct Pairing {
+    pub code: str
     pub peer_id: str
     pub name: str
     pub token: Vec<u8>
@@ -48,6 +49,8 @@ pub struct Session {
 }
 
 pub struct Server {
+    /// Invalidate actions from a dialog left open across any session or pairing change.
+    pub revision: u64 = 1
     pub store: Store
     pub info: DeviceInfo
     /// Held by raw descriptor because a map holds only copied values and `std.os.Fd` is linear.
@@ -187,6 +190,7 @@ pub fn Server.authenticate(mut s: Server, mut c: Session, m: Message, now: u64) 
 }
 
 pub fn Server.welcome(mut s: Server, mut c: Session, id: str, token: [u8]) needs { Native, std.sys.Stdio } {
+    s.revision += 1
     c.viewer = .Some(id.clone())
     c.token = token.to_vec()
     c.queue(Message { kind: "welcome", info: .Some(s.info.clone()), features: .Some(["processes", "quit"]) })
@@ -225,7 +229,8 @@ pub fn Server.begin_pairing(mut s: Server, fd: i32, mut c: Session, m: Message, 
         let digest = sha256(concat([peer_key.clone(), c.public_key.clone(), peer_nonce.clone(), c.nonce.clone()])) ?? []
         if token.len() == KEY_LEN && digest.len() == KEY_LEN {
             let name = info.display_name()
-            c.pairing = .Some(Pairing { peer_id: id.clone(), name: name.clone(), token: token })
+            s.revision += 1
+            c.pairing = .Some(Pairing { code: code_of(digest), peer_id: id.clone(), name: name.clone(), token: token })
             s.pending = .Some(fd)
             s.pending_until = now + CONFIRM_TIMEOUT
             s.confirmed_here = false
@@ -259,6 +264,7 @@ pub fn Server.finish_pairing(mut s: Server, mut c: Session, now: u64) needs { Na
         say("Couldn't save the pairing to ${s.store.path}.")
         return
     }
+    s.revision += 1
     s.pending = .None
     s.window_until = 0
     c.pairing = .None
@@ -268,6 +274,7 @@ pub fn Server.finish_pairing(mut s: Server, mut c: Session, now: u64) needs { Na
 
 /// Drops the pairing on `c`. An empty `reason` closes without a message.
 pub fn Server.end_pairing(mut s: Server, mut c: Session, reason: str, failure: bool, now: u64) {
+    s.revision += 1
     s.pending = .None
     s.confirmed_here = false
     c.pairing = .None

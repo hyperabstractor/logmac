@@ -21,17 +21,31 @@ blood build -o logmac.exe
 
 ## Use
 
-1. Start the companion as your normal Windows desktop user. For Tailscale, use
-   `logmac.exe --listen <this-PC-Tailscale-IPv4>`. Leave the console open. Running
-   without `--listen` binds all IPv4 interfaces. The default TCP port is 47474.
-2. Type `p` to open pairing for five minutes. On the viewer choose **Add computer**
-   (or **Add Mac** on macOS) and enter the PC's address.
-3. Verify the six digits match. Confirm on the viewer and type `y` on the PC.
-   Type `n` to cancel. Pair each viewer independently.
+Start the companion in your normal Windows desktop session. The default mode is a
+single notification icon. For Tailscale, use `logmac.exe --listen <this-PC-Tailscale-IPv4>`.
+Without `--listen` it binds all IPv4 interfaces. The default TCP port is 47474.
 
-Paired viewers reconnect when the companion is running. Type `l` to list devices,
-`r 1` to remove the first one, and `q` to exit. Pairing tokens are protected with
-Windows DPAPI in the user's roaming LogMac app data directory.
+- Click the monitor icon (check the hidden icons arrow if needed) for live CPU,
+  memory and system disk gauges. Readings refresh every two seconds. Click outside
+  or press Escape to dismiss. Starting the app again opens the existing popover.
+- Choose **Devices** to see paired viewers, their connection state, and permission
+  controls. Choose **Remove pairing** to revoke a viewer and close its connections.
+- Right-click the icon for the same controls or **Quit LogMac**.
+
+### Pair a viewer
+
+1. Click **Pair device** to open pairing for five minutes.
+2. On the viewer choose **Add computer** (or **Add Mac** on macOS) and enter the PC’s address.
+3. Compare the six digits on the two screens. Confirm on both only if they match.
+   Pair each viewer independently.
+
+Paired viewers reconnect when the companion is running. The Windows UI only receives
+display data, never pairing tokens. Tokens are protected with Windows DPAPI in the
+user’s roaming LogMac app data directory.
+
+For a terminal session, pass `--console`. Type `p` to start pairing, `stop` to stop,
+`y` or `n` to confirm or reject, `l` to list devices, `r 1` to remove the first device
+and `q` to exit.
 
 Use a Windows Firewall rule scoped to the installed executable, the Tailscale interface,
 the PC's local Tailscale address, TCP port 47474 and the individual viewer IPs.
@@ -40,9 +54,9 @@ but does not encrypt the stream itself. Use Tailscale for transport encryption.
 
 ## Closing an app
 
-Each connection starts read-only. To enable normal close for the first paired viewer,
-type `allow 1` while that viewer is connected. Type `deny 1` to revoke. Disconnecting
-also drops that permission. Only grant it to a known device.
+Each connection starts read-only. Select a connected viewer under **Devices** and
+toggle **Can quit apps this connection**. Disconnecting resets the permission.
+Only grant it to a known device. In console mode use `allow 1` or `deny 1` for viewer 1.
 
 The companion checks the request signature, counter, recent list, process ID and start
 time. The Windows adapter in `native/close.c` limits requests to the same user and
@@ -54,4 +68,18 @@ group of helpers are unsupported.
 
 - Enter the PC address manually. There is no Bonjour advertisement.
 - No GPU or temperature readings. Only processes visible to this Windows account are sampled.
-- The companion runs in a console. There is no tray icon or automatic startup.
+- Automatic startup is not configured.
+
+## Windows tray checks
+
+From the windows directory, compile the standalone test with the same Clang used for Blood.
+
+```bat
+"%BLOOD_CC%" -Wall -Wextra -Werror -O2 tests\tray_test.c -fuse-ld=lld -luser32 -lshell32 -lgdi32 -ldwmapi -o tray_test.exe
+tray_test.exe
+tray_test.exe --shell
+```
+
+The first invocation draws sample panels at 100%, 150% and 200%. The second requires
+an interactive Windows desktop. It briefly registers its own test icon and checks its
+popover and action handling without touching the companion’s network or pairings.
