@@ -50,7 +50,7 @@ final class RemoteProcessSource: ProcessSource {
         guard let host, host.supportsQuit else { return "This computer only supports viewing processes." }
         if allowsQuit { return nil }
         if host.info.product.localizedCaseInsensitiveContains("Windows") {
-            return "Use the companion on the PC to allow this device to close apps for this connection."
+            return "On the PC, open LogMac in the system tray, choose Devices, select this device and turn on “Can quit apps”."
         }
         return "To quit apps here, turn on \"Can quit apps\" for this device in LogMac settings on \(host.info.displayName)."
     }

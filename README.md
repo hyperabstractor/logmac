@@ -112,7 +112,7 @@ choose your development team and run on iOS or iPadOS 17 or later. Both device l
 use the same SwiftUI app and share the Mac viewer’s networking, pairing and process code.
 
 1. On the Mac, enable **Share this Mac’s stats** and select **Pair new Mac**.
-   For the Windows companion, type `p` in its console.
+   On Windows, right-click the LogMac tray icon and choose **Pair device**.
 2. In the mobile viewer, allow local network access, tap **Add computer**, and choose a
    nearby Mac or enter a local or Tailscale address. IPv4 and DNS names accept a custom
    port, such as `studio.local:47474`.
@@ -121,7 +121,8 @@ use the same SwiftUI app and share the Mac viewer’s networking, pairing and pr
 4. Tap **CPU** or **Memory** to inspect the busiest processes. The group switch folds
    app helpers together. CPU usage is measured per core.
 5. To let this device quit apps, enable **Can quit apps** for that viewer on the Mac.
-   On Windows type `l` and then `allow N` for the connected viewer number. Tap the close
+   On Windows, open LogMac from the tray and choose **Devices** → the viewer →
+   **Can quit apps**. The setting stays with that pairing until revoked. Tap the close
    icon on a process and confirm the displayed app, PID and computer. Only a normal quit
    is requested. Check the host for save prompts. Removing a computer on the mobile
    device forgets its local pairing. Revoke the viewer on the host to remove its access.
