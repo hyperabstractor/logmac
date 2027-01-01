@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Hosting view that lets clicks fall through to the status bar button underneath.
-private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model = StatsModel()
@@ -21,27 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         monitor.threshold = { [model] in model.threshold(for: $0) }
 
-        let content = StatusItemView(model: model, monitor: monitor) { [weak self] width in
-            self?.statusItem.length = ceil(width)
-        }
-        let host = PassthroughHostingView(rootView: content)
-        host.sizingOptions = []
-        host.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(host)
-        NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            host.topAnchor.constraint(equalTo: button.topAnchor),
-            host.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-        ])
+        let content = StatusItemView(item: statusItem, model: model, monitor: monitor)
+        button.addSubview(content)
+        content.observe()
         button.setAccessibilityLabel("System stats")
         button.target = self
         button.action = #selector(togglePopover(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        let controller = NSHostingController(rootView: PopoverView(model: model, monitor: monitor, server: server))
-        controller.sizingOptions = .preferredContentSize
-        popover.contentViewController = controller
         popover.behavior = .transient
         popover.delegate = self
 
@@ -63,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showPopover() {
         guard let button = statusItem.button, !popover.isShown else { return }
+        let controller = NSHostingController(rootView: PopoverView(model: model, monitor: monitor, server: server))
+        controller.sizingOptions = .preferredContentSize
+        popover.contentViewController = controller
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -70,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // A hidden SwiftUI tree still observes stats and animates every bar.
+        popover.contentViewController = nil
         statusItem.button?.highlight(false)
     }
 }

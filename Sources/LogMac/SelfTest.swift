@@ -34,6 +34,28 @@ func runSelfTest() -> Never {
         .hostPort(host: "127.0.0.1", port: port ?? .any)
     }
 
+    // Menu bar updates depend only on the visible pixels.
+    do {
+        typealias Indicator = StatusItemState.Indicator
+        let half = Indicator(.cpu, level: .normal, percent: 50, scale: 2)
+        check(half == Indicator(.cpu, level: .normal, percent: 51, scale: 2),
+              "subpixel changes keep the current bar")
+        check(half != Indicator(.cpu, level: .normal, percent: 53, scale: 2) &&
+              half != Indicator(.cpu, level: .warm, percent: 50, scale: 2),
+              "visible height and color changes refresh the bar")
+        check(Indicator(.cpu, level: .normal, percent: 53, scale: 1).height == 6 &&
+              Indicator(.cpu, level: .normal, percent: 53, scale: 2).height == 6.5,
+              "bar height follows the screen scale")
+        check(Indicator(.ram, level: .normal, percent: nil, scale: 2) !=
+              Indicator(.ram, level: .normal, percent: 0, scale: 2),
+              "a dot and an empty bar are distinct")
+        typealias Alert = StatusItemState.Alert
+        check(Alert("CPU", value: 88.1) == Alert("CPU", value: 88.3) &&
+              Alert("CPU", value: 88.1) != Alert("CPU", value: 88.6) &&
+              Alert("CPU", value: 88.1) != Alert("MINI · CPU", value: 88.1),
+              "alerts compare the displayed label and rounded percentage")
+    }
+
     // 1. Happy path: same code on both sides, nothing stored until both confirm, same token.
     do {
         let serverStore = store("server")

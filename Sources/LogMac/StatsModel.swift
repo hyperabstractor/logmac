@@ -21,6 +21,9 @@ final class StatsModel {
     private(set) var alerts = AlertTracker()
     var alerting: Set<Metric> { alerts.alerting }
 
+    // Keep Settings open across popover lifetimes without retaining its view.
+    var showsSettings = false
+
     var displayMode: DisplayMode {
         didSet { defaults.set(displayMode.rawValue, forKey: "displayMode") }
     }

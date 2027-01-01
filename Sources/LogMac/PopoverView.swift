@@ -5,7 +5,6 @@ struct PopoverView: View {
     @Bindable var model: StatsModel
     let monitor: RemoteMonitor
     let server: SharingServer
-    @State private var showsSettings = false
     @State private var detail: Detail?
     @State private var processes = ProcessMonitor()
     @State private var remoteProcesses: RemoteProcessSource?
@@ -64,14 +63,14 @@ struct PopoverView: View {
                 show(.remote(host: host.id, metric))
             }
 
-            if showsSettings {
+            if model.showsSettings {
                 SettingsSection(model: model)
                 SharingSettings(server: server)
             }
 
             HStack {
-                Button(showsSettings ? "Done" : "Settings") {
-                    withAnimation(.snappy) { showsSettings.toggle() }
+                Button(model.showsSettings ? "Done" : "Settings") {
+                    withAnimation(.snappy) { model.showsSettings.toggle() }
                 }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
