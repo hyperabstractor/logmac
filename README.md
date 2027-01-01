@@ -39,7 +39,9 @@ The Windows companion implements it in [Blood](windows/protocol.blood).
 ## Mac requirements
 
 - macOS 14 or later, Apple Silicon (temperatures come from Apple Silicon sensors)
-- To build from source: a Swift 6 toolchain. Xcode isn't required; the Command Line Tools are enough.
+- To build from source: a Swift 6 toolchain. Use Xcode or the standalone Command Line Tools.
+  If the standalone macOS 27 tools lack the SwiftUI macro plug-in, the build script
+  uses their bundled macOS 26 SDK when available.
 
 ## Install
 
