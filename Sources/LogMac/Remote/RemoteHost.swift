@@ -33,6 +33,14 @@ final class RemoteHost: Identifiable {
     /// What the other Mac answers beyond stats (`RemoteProtocol.features`); empty for older builds.
     private(set) var features: Set<String> = []
 
+    private(set) var canSleep = false
+    private(set) var canRelay = false
+    private(set) var wakeAddress: Data?
+    private(set) var powerMessage: String?
+    private(set) var powerBusy = false
+    @ObservationIgnored private var lastStatus = Date.distantPast
+    @ObservationIgnored private var pendingPower: (counter: UInt64, action: PowerAction, completion: (PowerReply.Result?) -> Void)?
+
     /// The open process list for this Mac, if any; receives verified replies.
     @ObservationIgnored weak var processSource: RemoteProcessSource?
 
@@ -53,13 +61,14 @@ final class RemoteHost: Identifiable {
         id = paired.info.id
         info = paired.info
         token = paired.token
+        wakeAddress = paired.wakeAddress.flatMap { PowerAction.validAddress($0) ? $0 : nil }
         manualHost = paired.manualHost
         port = paired.port.flatMap(NWEndpoint.Port.init(rawValue:)) ?? RemoteProtocol.port
         self.monitor = monitor
     }
 
     var paired: PairedHost {
-        PairedHost(info: info, token: token, manualHost: manualHost, port: port == RemoteProtocol.port ? nil : port.rawValue)
+        PairedHost(info: info, token: token, manualHost: manualHost, port: port == RemoteProtocol.port ? nil : port.rawValue, wakeAddress: wakeAddress)
     }
 
     var supportsProcesses: Bool {
@@ -199,11 +208,15 @@ final class RemoteHost: Identifiable {
                     self.monitor?.persist(self)
                 }
                 self.features = Set(message.features ?? [])
+                self.powerMessage = nil
+                if !self.features.contains("power-v1") { self.clearWakeAddress() }
+                self.refreshPower()
                 self.startWatchdog()
 
             case .stats:
                 guard authenticated, let stats = message.stats else { return }
                 self.stats = stats
+                if Date().timeIntervalSince(self.lastStatus) >= 6 { self.refreshPower() }
                 self.lastSeen = Date()
                 if let monitor = self.monitor {
                     self.alerts.update(values: stats.metricValues, threshold: monitor.threshold, now: Date())
@@ -221,12 +234,16 @@ final class RemoteHost: Identifiable {
                     counter: counter, entries: entries,
                     hasCPU: message.hasCPU ?? false, allowsQuit: message.allowsQuit ?? false)
 
+            case .powerResult:
+                if authenticated { self.receivePower(message) }
+
             case .quitResult:
                 guard authenticated, let counter = message.counter else { return }
                 self.processSource?.receiveQuitResult(counter: counter, outcome: message.outcome ?? .failed)
 
             case .error where message.reason == RejectReason.unauthorized:
                 self.state = .unpaired
+                self.clearWakeAddress()
 
             default:
                 break
@@ -237,6 +254,9 @@ final class RemoteHost: Identifiable {
             guard let self else { return }
             timeout.cancel()
             self.connection = nil
+            self.canSleep = false
+            self.canRelay = false
+            self.finishPower(nil)
             self.stats = nil
             self.processSource?.disconnected()
             self.watchdog?.invalidate()
@@ -275,5 +295,104 @@ final class RemoteHost: Identifiable {
         }
         RunLoop.main.add(timer, forMode: .common)
         watchdog = timer
+    }
+}
+
+extension RemoteHost {
+    var canWake: Bool { !isConnected && state != .unpaired && wakeAddress != nil }
+
+    var wakeHelpers: [RemoteHost] {
+        monitor?.hosts.filter { $0.id != id && $0.isConnected && $0.canRelay } ?? []
+    }
+
+    private func clearWakeAddress() {
+        guard wakeAddress != nil else { return }
+        wakeAddress = nil
+        monitor?.persist(self)
+    }
+
+    func refreshPower() {
+        guard pendingPower == nil, features.contains("power-v1"), isConnected else { return }
+        lastStatus = Date()
+        sendPower(.status) { _ in }
+    }
+
+    func requestSleep() {
+        guard isConnected, canSleep, !powerBusy else { return }
+        powerMessage = "Requesting sleep…"
+        powerBusy = true
+        sendPower(.sleep) { [weak self] result in
+            self?.powerBusy = false
+            self?.powerMessage = Self.feedback(result, success: "Sleep requested.")
+        }
+    }
+
+    func requestWake(via helper: RemoteHost) {
+        guard canWake, let address = wakeAddress, !powerBusy,
+              wakeHelpers.contains(where: { $0 === helper }) else { return }
+        powerBusy = true
+        powerMessage = "Sending wake request…"
+        helper.sendPower(.wake(address)) { [weak self] result in
+            guard let self else { return }
+            self.powerBusy = false
+            guard !self.isConnected else { return }
+            self.powerMessage = Self.feedback(result, success: "Wake packet sent. Waiting for a connection…")
+            if result == .accepted { self.networkChanged() }
+        }
+    }
+
+    #if os(macOS)
+    func wakeOnLAN() {
+        guard canWake, !powerBusy, let address = wakeAddress else { return }
+        let sent = PowerSystem.sendWake(address)
+        powerMessage = sent ? "Wake packet sent. Waiting for a connection…" : "Couldn’t send a wake packet on this network."
+        if sent { networkChanged() }
+    }
+    #endif
+
+    private static func feedback(_ result: PowerReply.Result?, success: String) -> String {
+        switch result {
+        case .accepted: success
+        case .failed: "The computer couldn’t perform this action."
+        case .denied: "Permission was denied. Check LogMac on the computer."
+        case .busy: "Try again in a few seconds."
+        case nil: "No confirmation received. Check the computer’s status."
+        }
+    }
+
+    private func sendPower(_ action: PowerAction, completion: @escaping (PowerReply.Result?) -> Void) {
+        guard isConnected, features.contains("power-v1"), let connection else { return completion(nil) }
+        // An explicit action may supersede a status poll, never another explicit action.
+        if let pendingPower, pendingPower.action != .status { return completion(.busy) }
+        counter += 1
+        let number = counter
+        pendingPower = (number, action, completion)
+        let proof = RequestSigning.powerProof(token: token, challenge: challenge, counter: number,
+                                              payload: action.payload, reply: false)
+        connection.send(Message(type: .power, proof: proof, counter: number, payload: action.payload))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.pendingPower?.counter == number else { return }
+            self.finishPower(nil)
+        }
+    }
+
+    private func receivePower(_ message: Message) {
+        guard let pendingPower, message.counter == pendingPower.counter,
+              let payload = message.payload, let reply = PowerReply(payload: payload),
+              let proof = message.proof, RequestSigning.isValidPower(proof, token: token, challenge: challenge,
+                counter: pendingPower.counter, payload: payload, reply: true) else { return }
+        canSleep = reply.canSleep
+        canRelay = reply.canRelay
+        if wakeAddress != reply.address {
+            wakeAddress = reply.address
+            monitor?.persist(self)
+        }
+        finishPower(reply.result)
+    }
+
+    private func finishPower(_ result: PowerReply.Result?) {
+        let pending = pendingPower
+        pendingPower = nil
+        pending?.completion(result)
     }
 }

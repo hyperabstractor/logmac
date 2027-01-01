@@ -256,6 +256,92 @@ func runSelfTest() -> Never {
         server.isEnabled = false
     }
 
+    // Use two independent loopback hosts and injected effects. Never suspend or wake a real computer.
+    do {
+        let clientStore = store("power-client")
+        let viewerID = clientStore.data.deviceID
+        let address = Data([2, 1, 2, 3, 4, 5])
+        let packet = PowerSystem.packet(address)
+        check(packet == Data(repeating: 255, count: 6) + Data(Array(repeating: Array(address), count: 16).joined()),
+              "a wake packet contains only the magic prefix and 16 address copies")
+        check(PowerSystem.packet(Data(repeating: 0, count: 6)) == nil &&
+              PowerAction(payload: Data([2, 1, 2, 3, 4, 5, 6])) == nil &&
+              PowerAction(payload: Data([1, 0])) == nil, "reject malformed and multicast power targets")
+
+        func fixture(_ name: String) -> (SharingServer, PairedHost) {
+            let serverStore = store(name)
+            let token = PairingCrypto.randomBytes()
+            serverStore.update {
+                $0.viewers.append(PairedViewer(id: viewerID, name: "Viewer", token: token, pairedAt: Date(), allowsQuit: true))
+            }
+            let server = makeServer(serverStore)
+            server.powerSystem = PowerSystem(address: { address }, sleep: { false }, wake: { _ in false })
+            let info = DeviceInfo(id: serverStore.data.deviceID, name: name, product: "Mac", chip: "")
+            return (server, PairedHost(info: info, token: token, manualHost: "127.0.0.1", port: server.boundPort?.rawValue))
+        }
+        let (target, paired) = fixture("power-target")
+        let (helper, pairedHelper) = fixture("power-helper")
+        var sleeps = 0
+        var wakes: [Data] = []
+        target.powerSystem.sleep = { sleeps += 1; return true }
+        helper.powerSystem.wake = { wakes.append($0); return true }
+        clientStore.update { $0.hosts = [paired, pairedHelper] }
+        let monitor = RemoteMonitor(store: clientStore)
+        let host = monitor.hosts[0], relay = monitor.hosts[1]
+        host.connect()
+        relay.connect()
+        waitUntil { host.isConnected && relay.isConnected }
+        wait(0.2)
+        check(!host.canSleep && host.wakeAddress == nil && host.wakeHelpers.isEmpty, "Quit permission confers no power access")
+        target.setPowerPermission(\.allowsPower, allowed: true, for: viewerID)
+        helper.setPowerPermission(\.allowsWakeRelay, allowed: true, for: viewerID)
+        host.refreshPower()
+        relay.refreshPower()
+        waitUntil { host.canSleep && relay.canRelay }
+        check(host.canSleep && !host.canRelay && !relay.canSleep && relay.canRelay &&
+              host.wakeAddress == address && relay.wakeAddress == nil, "separate sleep and wake relay grants")
+        check(store("power-target").data.viewers.first?.allowsPower == true &&
+              store("power-client").data.hosts.first { $0.info.id == host.id }?.wakeAddress == address,
+              "power grants and authenticated wake addresses survive restart")
+        host.requestSleep()
+        waitUntil { !host.powerBusy }
+        check(sleeps == 1 && host.powerMessage == "Sleep requested.", "confirmed sleep reaches the test host once")
+        host.stop()
+        host.requestWake(via: relay)
+        waitUntil { !host.powerBusy }
+        check(wakes == [address], "the awake helper receives the sleeping host’s cached address")
+        helper.setPowerPermission(\.allowsWakeRelay, allowed: false, for: viewerID)
+        host.requestWake(via: relay)
+        waitUntil { !host.powerBusy }
+        check(!relay.canRelay && wakes.count == 1, "revoking relay access takes effect immediately")
+
+        let raw = RawClient(loopback(target.boundPort))
+        waitUntil { raw.first(.hello) != nil }
+        let challenge = raw.first(.hello)?.challenge ?? Data()
+        raw.send(Message(type: .auth, id: viewerID, proof: PairingCrypto.authProof(token: paired.token, challenge: challenge)))
+        waitUntil { raw.first(.welcome) != nil }
+        let sleep = Data([1])
+        let proof = RequestSigning.powerProof(token: paired.token, challenge: challenge, counter: 1, payload: sleep, reply: false)
+        raw.send(Message(type: .power, proof: Data(repeating: 0, count: 32), counter: 1, payload: sleep))
+        wait(0.2)
+        check(raw.first(.powerResult) == nil && sleeps == 1, "an invalid power signature is ignored")
+        target.setPowerPermission(\.allowsPower, allowed: false, for: viewerID)
+        let request = Message(type: .power, proof: proof, counter: 1, payload: sleep)
+        raw.send(request)
+        waitUntil { raw.first(.powerResult) != nil }
+        check(raw.first(.powerResult)?.payload == Data([1, 0]) && sleeps == 1, "revoked sleep is rejected")
+        raw.send(request)
+        wait(0.2)
+        check(raw.received.filter { $0.type == .powerResult }.count == 1, "duplicate power counters are ignored")
+        host.resume()
+        waitUntil { host.isConnected && host.wakeAddress == nil }
+        check(host.isConnected && !host.canSleep && host.wakeAddress == nil, "revocation clears cached wake metadata")
+        raw.close()
+        monitor.suspend()
+        target.isEnabled = false
+        helper.isEnabled = false
+    }
+
     defaults.removePersistentDomain(forName: suite)
     print(failures == 0 ? "All pairing checks passed." : "\(failures) pairing check(s) failed.")
     exit(failures == 0 ? 0 : 1)

@@ -141,8 +141,45 @@ participants on an unencrypted network. The app does not collect phone or tablet
 
 Run the LogMac scheme’s ViewerTests on an iPhone and iPad simulator. The suite uses a
 loopback peer with temporary pairings and a fictional process to check code comparison,
-authentication, live sampling, CPU and memory navigation, cancellation, signed Quit and
-read-only mode. Run `swift run LogMac --selftest` on the Mac for the host-side checks.
+authentication, live sampling, CPU and memory navigation, cancellation, signed Quit,
+simulated power actions and read-only mode. Run `swift run LogMac --selftest` on the Mac for the host-side checks.
+
+## Sleep and Wake
+
+Power access starts off for every viewer, including viewers that can quit apps.
+
+1. On each computer to control, open LogMac settings on the Mac or **Devices** in
+   the Windows tray. Enable **Can control power** for the specific paired viewer.
+2. Connect from that viewer while the computer is awake. LogMac learns its network
+   adapter address from a signed reply. When the viewer reconnects after a revocation,
+   it discards that address.
+3. For an iPhone, iPad or off-site Mac, keep another Mac awake on the target’s LAN.
+   Pair that Mac with the viewer and enable **Can relay wake requests** for that
+   viewer in the helper’s LogMac settings. This allows the viewer to send Wake-on-LAN
+   packets on the helper’s LAN. The helper can keep its own power permission off.
+4. Choose **Sleep** on the computer card and confirm. On a Mac, expand the row first.
+   Sleep interrupts work and may disconnect remote sessions. Check the wake path
+   before sleeping a computer you cannot reach in person.
+5. When the computer is offline, choose **Wake** and select an awake helper on the
+   same network. A Mac on that network can use **On this network** directly.
+   A successful send means the packet left the sender. Look for live stats to confirm
+   that the computer is back.
+
+Enable network wake in the target’s system settings. Ethernet is preferable. Support
+varies by hardware, network, sleep mode and power source. A sleeping helper cannot
+relay requests. LogMac cannot determine from a lost connection whether the host is
+asleep or simply unreachable.
+
+### Power protocol
+
+Peers advertise `power-v1`. Authenticated requests and replies carry a counter,
+a binary payload and a signature bound to the current connection. The host checks
+the viewer’s current permission before every action. Status and sleep use one-byte
+commands. A relay request contains only the wake command and a six-byte unicast
+hardware address. The helper constructs a fixed magic packet and sends it to the
+primary LAN broadcast address on UDP port 9. Use a trusted network or Tailscale.
+Wake-on-LAN itself does not authenticate senders. Revoking permission in LogMac
+cannot prevent someone who knows a hardware address from using other wake tools.
 
 ## License
 

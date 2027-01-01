@@ -15,6 +15,8 @@
 		1AB200000000000000000005 /* RemoteMonitor.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000005; };
 		1AB200000000000000000006 /* RemoteProcessSource.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000006; };
 		1AB200000000000000000007 /* RemoteProtocol.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000007; };
+		1AB2000000000000000000D7 /* Power.swift */ = {isa = PBXBuildFile; fileRef = 1AB1000000000000000000D7; };
+		1AB2000000000000000000D8 /* PowerControls.swift */ = {isa = PBXBuildFile; fileRef = 1AB1000000000000000000D8; };
 		1AB200000000000000000008 /* ViewerModels.swift */ = {isa = PBXBuildFile; fileRef = 1AB100000000000000000008; };
 /* End PBXBuildFile section */
 
@@ -28,6 +30,8 @@ CC0000000000000000000002 = {isa = PBXFileReference; explicitFileType = wrapper.c
 		1AB100000000000000000005 /* RemoteMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteMonitor.swift"; sourceTree = "<group>"; };
 		1AB100000000000000000006 /* RemoteProcessSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteProcessSource.swift"; sourceTree = "<group>"; };
 		1AB100000000000000000007 /* RemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/RemoteProtocol.swift"; sourceTree = "<group>"; };
+		1AB1000000000000000000D7 /* Power.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/Power.swift"; sourceTree = "<group>"; };
+		1AB1000000000000000000D8 /* PowerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/PowerControls.swift"; sourceTree = "<group>"; };
 		1AB100000000000000000008 /* ViewerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/LogMac/Remote/ViewerModels.swift"; sourceTree = "<group>"; };
 		4E1D00000000000000001000 /* LogMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LogMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E1D00000000000000001002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -65,6 +69,8 @@ CC0000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = Vie
 				1AB100000000000000000005 /* RemoteMonitor.swift */,
 				1AB100000000000000000006 /* RemoteProcessSource.swift */,
 				1AB100000000000000000007 /* RemoteProtocol.swift */,
+				1AB1000000000000000000D7 /* Power.swift */,
+				1AB1000000000000000000D8 /* PowerControls.swift */,
 				1AB100000000000000000008 /* ViewerModels.swift */,
 				4E1D00000000000000001001 /* LogMac */,
 				4E1D00000000000000001002 /* Info.plist */,
@@ -179,6 +185,8 @@ CC0000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 214748
 				1AB200000000000000000005 /* RemoteMonitor.swift */,
 				1AB200000000000000000006 /* RemoteProcessSource.swift */,
 				1AB200000000000000000007 /* RemoteProtocol.swift */,
+				1AB2000000000000000000D7 /* Power.swift */,
+				1AB2000000000000000000D8 /* PowerControls.swift */,
 				1AB200000000000000000008 /* ViewerModels.swift */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

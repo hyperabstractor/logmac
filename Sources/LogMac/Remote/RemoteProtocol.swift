@@ -14,6 +14,7 @@ import Network
 /// server → processes  { counter, payload = JSON [ProcessEntry], proof, hasCPU, allowsQuit }
 /// client → quit       { counter, pid, startTime, force, proof }
 /// server → quitResult { counter, outcome }
+/// client → power { counter, payload, proof } → powerResult { counter, payload, proof }
 /// Process lists and quit requests are signed with the pairing token, bound to this connection's
 /// challenge and a counter (see `RequestSigning`). The connection itself isn't encrypted, so without
 /// that someone on the LAN could inject a quit, or relabel rows so the wrong app gets quit.
@@ -33,13 +34,13 @@ enum RemoteProtocol {
     static let serviceType = "_logmac._tcp"
     static let statsInterval: TimeInterval = 2
     /// Requests this build answers after `welcome`; older builds send none.
-    static let features: Set<String> = ["processes", "quit"]
+    static let features: Set<String> = ["processes", "quit", "power-v1"]
 }
 
 struct Message: Codable {
     enum Kind: String, Codable {
         case hello, auth, pair, reveal, confirm, welcome, stats, error
-        case processes, quit, quitResult
+        case processes, quit, quitResult, power, powerResult
     }
 
     var type: Kind
@@ -162,6 +163,14 @@ enum RequestSigning {
 
     private static func quitData(_ challenge: Data, _ counter: UInt64, _ pid: Int32, _ startTime: UInt64, _ force: Bool) -> Data {
         challenge + bigEndian(counter) + bigEndian(UInt64(UInt32(bitPattern: pid))) + bigEndian(startTime) + Data([force ? 1 : 0])
+    }
+
+    static func powerProof(token: Data, challenge: Data, counter: UInt64, payload: Data, reply: Bool) -> Data {
+        mac(token, reply ? "logmac-power-result" : "logmac-power", challenge + bigEndian(counter) + payload)
+    }
+
+    static func isValidPower(_ proof: Data, token: Data, challenge: Data, counter: UInt64, payload: Data, reply: Bool) -> Bool {
+        verify(proof, token, reply ? "logmac-power-result" : "logmac-power", challenge + bigEndian(counter) + payload)
     }
 
     private static func mac(_ token: Data, _ label: String, _ data: Data) -> Data {

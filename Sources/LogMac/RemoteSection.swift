@@ -99,6 +99,13 @@ private struct RemoteHostRow: View {
                 }
             }
 
+            if isExpanded || host.canWake || host.powerMessage != nil {
+                PowerControls(host: host)
+                    .controlSize(.small)
+                    .buttonStyle(.borderless)
+                    .menuStyle(.borderlessButton)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if isExpanded {
                 HStack {
                     Text(host.info.name)
@@ -433,6 +440,9 @@ struct SharingSettings: View {
                     Button("Pair new Mac") { server.openPairing() }
                 }
 
+                if server.powerSaveFailed {
+                    Text("Couldn’t save the setting. The previous permissions still apply.").foregroundStyle(.red)
+                }
                 ForEach(server.viewers) { viewer in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -452,6 +462,18 @@ struct SharingSettings: View {
                         .font(.system(size: 11))
                         .padding(.leading, 12)
                         .help("Let \(viewer.name) quit apps and processes on this Mac from its process list")
+                        Toggle("Can control power", isOn: Binding(
+                            get: { viewer.allowsPower == true },
+                            set: { server.setPowerPermission(\.allowsPower, allowed: $0, for: viewer.id) }
+                        ))
+                        .help("Allow Sleep and share this Mac’s network address for Wake.")
+                        .padding(.leading, 12)
+                        Toggle("Can relay wake requests", isOn: Binding(
+                            get: { viewer.allowsWakeRelay == true },
+                            set: { server.setPowerPermission(\.allowsWakeRelay, allowed: $0, for: viewer.id) }
+                        ))
+                        .help("Allow this viewer to send Wake-on-LAN packets to devices on this Mac’s local network.")
+                        .padding(.leading, 12)
                     }
                 }
             }

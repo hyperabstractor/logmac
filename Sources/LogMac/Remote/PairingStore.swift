@@ -8,6 +8,8 @@ struct PairedViewer: Codable, Identifiable {
     var pairedAt: Date
     /// Whether this viewer may quit processes here. Optional so pairings saved before it decode; nil means no.
     var allowsQuit: Bool?
+    var allowsPower: Bool?
+    var allowsWakeRelay: Bool?
 }
 
 /// A Mac this one watches.
@@ -18,6 +20,8 @@ struct PairedHost: Codable {
     var manualHost: String?
     /// Port for `manualHost`, when not the default (the self-test uses a loopback port).
     var port: UInt16?
+    /// Cached only from a signed reply, so wake remains available while the host is offline.
+    var wakeAddress: Data?
 }
 
 struct PairingData: Codable {
@@ -53,17 +57,28 @@ final class PairingStore {
         save()
     }
 
-    private func save() {
-        guard let raw = try? JSONEncoder().encode(data) else { return }
+    /// Never show a successful change to a power grant until it survives a restart.
+    func savePermission(_ change: (inout PairingData) -> Void) -> Bool {
+        var next = data
+        change(&next)
+        guard save(next) else { return false }
+        data = next
+        return true
+    }
+
+    @discardableResult
+    private func save(_ candidate: PairingData? = nil) -> Bool {
+        guard let raw = try? JSONEncoder().encode(candidate ?? data) else { return false }
         #if os(iOS)
-        try? raw.write(to: url, options: [.atomic, .completeFileProtection])
+        do { try raw.write(to: url, options: [.atomic, .completeFileProtection]) } catch { return false }
         var protectedURL = url
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try? protectedURL.setResourceValues(flags)
         #else
-        try? raw.write(to: url, options: .atomic)
+        do { try raw.write(to: url, options: .atomic) } catch { return false }
         #endif
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return true
     }
 }

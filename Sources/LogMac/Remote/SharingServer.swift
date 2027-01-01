@@ -30,6 +30,9 @@ final class SharingServer {
     private(set) var status: Status = .off
     private(set) var isPairingOpen = false
     private(set) var pending: PendingPairing?
+    private(set) var powerSaveFailed = false
+    @ObservationIgnored var powerSystem = PowerSystem.live
+    @ObservationIgnored private var lastPowerAction = Date.distantPast
     private(set) var viewers: [PairedViewer]
     private(set) var connectedViewerIDs: Set<String> = []
 
@@ -69,7 +72,8 @@ final class SharingServer {
         let nonce = PairingCrypto.randomBytes()
         var viewerID: String?
         var pairing: Pairing?
-        /// Highest counter of an accepted quit request; anything not above it is a replay.
+        /// Each operation has its own counter to reject duplicate requests on this connection.
+        var lastPowerCounter: UInt64 = 0
         var lastQuitCounter: UInt64 = 0
         var lastProcessesRequest = Date.distantPast
 
@@ -145,6 +149,12 @@ final class SharingServer {
         store.update { data in
             if let index = data.viewers.firstIndex(where: { $0.id == viewerID }) { data.viewers[index].allowsQuit = allowed }
         }
+        viewers = store.data.viewers
+    }
+
+    func setPowerPermission(_ permission: WritableKeyPath<PairedViewer, Bool?>, allowed: Bool, for id: String) {
+        guard let index = store.data.viewers.firstIndex(where: { $0.id == id }) else { return }
+        powerSaveFailed = !store.savePermission { $0.viewers[index][keyPath: permission] = allowed }
         viewers = store.data.viewers
     }
 
@@ -388,11 +398,45 @@ final class SharingServer {
             sendProcesses(
                 to: session, viewer: viewer, counter: counter,
                 metric: message.metric.flatMap(Metric.init(rawValue:)) ?? .cpu, grouped: message.grouped ?? true)
+        case .power:
+            handlePower(message, from: session, viewer: viewer)
         case .quit:
             handleQuit(message, from: session, viewer: viewer)
         default:
             break
         }
+    }
+
+    private func handlePower(_ message: Message, from session: Session, viewer: PairedViewer) {
+        guard let counter = message.counter, counter > session.lastPowerCounter,
+              let payload = message.payload, let action = PowerAction(payload: payload),
+              let proof = message.proof, RequestSigning.isValidPower(proof, token: viewer.token,
+                challenge: session.challenge, counter: counter, payload: payload, reply: false) else { return }
+        session.lastPowerCounter = counter
+        let allowed = viewer.allowsPower == true
+        let relay = viewer.allowsWakeRelay == true
+        let result: PowerReply.Result
+        switch action {
+        case .status:
+            result = .accepted
+        case .sleep where !allowed, .wake where !relay:
+            result = .denied
+        default:
+            if Date().timeIntervalSince(lastPowerAction) < 3 {
+                result = .busy
+            } else {
+                lastPowerAction = Date()
+                if case let .wake(address) = action {
+                    result = powerSystem.wake(address) ? .accepted : .failed
+                } else {
+                    result = powerSystem.sleep() ? .accepted : .failed
+                }
+            }
+        }
+        let bytes = PowerReply(result, canSleep: allowed, canRelay: relay, address: allowed ? powerSystem.address() : nil).payload
+        let signature = RequestSigning.powerProof(token: viewer.token, challenge: session.challenge,
+                                                  counter: counter, payload: bytes, reply: true)
+        session.connection.send(Message(type: .powerResult, proof: signature, counter: counter, payload: bytes))
     }
 
     private func sendProcesses(to session: Session, viewer: PairedViewer, counter: UInt64, metric: Metric, grouped: Bool) {
@@ -402,7 +446,7 @@ final class SharingServer {
         // An old baseline would average CPU over minutes; start fresh and let the next request measure.
         let stale = Date().timeIntervalSince(lastProcessSample) > 5
         lastProcessSample = Date()
-        processQueue.async { [processSampler] in
+        processQueue.async { [weak self, processSampler] in
             if stale { processSampler.reset() }
             let result = processSampler.sample(apps: apps, grouped: grouped)
             let top = ProcessEntry.top(result.entries, by: metric, limit: limit)

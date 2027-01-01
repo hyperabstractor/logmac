@@ -167,6 +167,9 @@ struct ComputerCard: View {
                 if let date = host.lastSeen { Text("Last seen \(date, style: .relative) ago").foregroundStyle(.secondary) }
                 Button("Reconnect") { host.connect() }.disabled(host.state == .connecting)
             }
+            if host.canSleep || host.canWake || host.powerMessage != nil {
+                PowerControls(host: host).buttonStyle(.bordered)
+            }
         }
         .padding(18)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))

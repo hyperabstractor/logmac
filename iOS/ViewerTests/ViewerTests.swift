@@ -11,6 +11,10 @@ private final class Fixture {
     private var code: String?
     var comparison: String? { queue.sync { code } }
     let canQuit: Bool
+    var onSleep: (() -> Void)?
+    var onWake: (() -> Void)?
+    var id: String { onWake == nil ? "test" : "helper" }
+    var name: String { onWake == nil ? "Studio" : "Helper" }
     let onQuit: () -> Void
     private var connection: NWConnection?
     private var buffer = Data()
@@ -33,7 +37,7 @@ private final class Fixture {
             self.buffer = Data()
             c.start(queue: self.queue)
             let server = self.key.publicKey.rawRepresentation
-            self.send(["type":"hello", "id":"test", "challenge":self.challenge.base64EncodedString(),
+            self.send(["type":"hello", "id":self.id, "challenge":self.challenge.base64EncodedString(),
                        "publicKey":server.base64EncodedString(),
                        "commit":Data(SHA256.hash(data: server + self.nonce)).base64EncodedString()])
             self.read(c)
@@ -83,11 +87,26 @@ private final class Fixture {
             send(["type":"reveal","nonce":nonce.base64EncodedString()])
         case "confirm":
             send(["type":"confirm"])
-            send(["type":"welcome","info":["id":"test","name":"Studio","product":"Mac mini","chip":"M4"]])
+            send(["type":"welcome","info":["id":self.id,"name":self.name,"product":"Mac mini","chip":"M4"]])
         case "auth":
             XCTAssertEqual(message["proof"] as? String, signature(challenge))
-            send(["type":"welcome","features":["processes","quit"]])
+            send(["type":"welcome","features":["processes","quit","power-v1"]])
             stats()
+        case "power":
+            let action = Data(base64Encoded: message["payload"] as! String)!
+            XCTAssertEqual(message["proof"] as? String,
+                           signature(Data("logmac-power".utf8) + challenge + encoded(counter) + action))
+            if action.first == 2 {
+                XCTAssertNotNil(onWake)
+                XCTAssertEqual(action, Data([2, 2, 1, 2, 3, 4, 5]))
+                onWake?()
+            } else if action == Data([1]) {
+                XCTAssertNotNil(onSleep)
+                onSleep?()
+            } else { XCTAssertEqual(action, Data([0])) }
+            let bytes = onSleep == nil ? Data([0, onWake == nil ? 0 : 2]) : Data([0, 1, 2, 1, 2, 3, 4, 5])
+            let proof = signature(Data("logmac-power-result".utf8) + challenge + encoded(counter) + bytes)
+            send(["type":"powerResult","counter":counter,"proof":proof,"payload":bytes.base64EncodedString()])
         case "processes":
             stats()
             let payload = Data(#"[{"id":"case","name":"Test Editor","pid":42,"startTime":150,"cpu":28.5,"memory":104857600,"count":1}]"#.utf8)
@@ -119,18 +138,7 @@ final class ViewerTests: XCTestCase {
     func testReadOnly() throws { try exercise(canQuit: false) }
 
     @MainActor
-    private func exercise(canQuit: Bool) throws {
-        continueAfterFailure = false
-        let online = expectation(description: "Listening")
-        let quit = canQuit ? expectation(description: "Received confirmed Quit") : nil
-        let peer = try Fixture(canQuit: canQuit) { quit?.fulfill() }
-        peer.start(online)
-        defer { peer.stop() }
-        wait(for: [online], timeout: 4)
-        let app = XCUIApplication()
-        app.launchArguments = ["--isolated-viewer-test"]
-        app.launch()
-        defer { app.terminate() }
+    private func pair(_ peer: Fixture, in app: XCUIApplication) throws {
         app.buttons["add-computer"].tap()
         let address = app.textFields["Hostname or IP address"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
@@ -141,12 +149,71 @@ final class ViewerTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts[try XCTUnwrap(peer.comparison)].exists)
         confirm.tap()
+    }
+
+    @MainActor
+    func testWakeThroughHelper() throws {
+        continueAfterFailure = false
+        let target = try Fixture(canQuit: false) { XCTFail("Unexpected quit") }
+        target.onSleep = { XCTFail("Unexpected sleep") }
+        let helper = try Fixture(canQuit: false) { XCTFail("Unexpected quit") }
+        let woke = expectation(description: "Helper received one signed wake request")
+        helper.onWake = { woke.fulfill() }
+        let ready = expectation(description: "Two loopback hosts")
+        ready.expectedFulfillmentCount = 2
+        target.start(ready)
+        helper.start(ready)
+        defer { target.stop(); helper.stop() }
+        wait(for: [ready], timeout: 5)
+        let app = XCUIApplication()
+        app.launchArguments = ["--isolated-viewer-test"]
+        app.launch()
+        defer { app.terminate() }
+        try pair(target, in: app)
+        XCTAssertTrue(app.buttons["sleep-computer"].waitForExistence(timeout: 6))
+        try pair(helper, in: app)
+        XCTAssertTrue(app.staticTexts["Helper"].waitForExistence(timeout: 6))
+        target.stop()
+        let wake = app.buttons["wake-computer"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 8))
+        wake.tap()
+        app.buttons["Via Helper"].tap()
+        wait(for: [woke], timeout: 5)
+        XCTAssertTrue(app.staticTexts["Wake packet sent. Waiting for a connection…"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor
+    private func exercise(canQuit: Bool) throws {
+        continueAfterFailure = false
+        let online = expectation(description: "Listening")
+        let quit = canQuit ? expectation(description: "Received confirmed Quit") : nil
+        let peer = try Fixture(canQuit: canQuit) { quit?.fulfill() }
+        let sleep = canQuit ? expectation(description: "One confirmed sleep") : nil
+        if let sleep { peer.onSleep = { sleep.fulfill() } }
+        peer.start(online)
+        defer { peer.stop() }
+        wait(for: [online], timeout: 4)
+        let app = XCUIApplication()
+        app.launchArguments = ["--isolated-viewer-test"]
+        app.launch()
+        defer { app.terminate() }
+        try pair(peer, in: app)
         let row = app.descendants(matching: .any)["open-cpu"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "Computer"
         capture.lifetime = .keepAlways
         add(capture)
+        let power = app.buttons["sleep-computer"]
+        if let sleep {
+            XCTAssertTrue(power.waitForExistence(timeout: 4))
+            power.tap()
+            app.alerts.buttons["Cancel"].tap()
+            power.tap()
+            app.alerts.buttons["Sleep"].tap()
+            wait(for: [sleep], timeout: 5)
+            XCTAssertTrue(app.staticTexts["Sleep requested."].waitForExistence(timeout: 3))
+        } else { XCTAssertFalse(power.exists) }
         row.tap()
         XCTAssertTrue(app.staticTexts["Test Editor"].waitForExistence(timeout: 6))
         app.segmentedControls.buttons["Memory"].tap()
