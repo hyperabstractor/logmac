@@ -1,6 +1,17 @@
 # LogMac
 
-A compact system stats menu bar app for Apple Silicon Macs, written in SwiftUI.
+LogMac shows live stats and processes from paired Macs and Windows PCs on your Mac, iPhone or iPad.
+
+| Platform | What it does | Build instructions |
+| --- | --- | --- |
+| macOS | Monitor this Mac from the menu bar, share stats and view paired computers | [Swift and SwiftUI](#build-and-run) |
+| iPhone and iPad | View paired computers and request a normal app quit | [Xcode project](#logmac-for-iphone-and-ipad) |
+| Windows | Share PC stats and processes, manage permissions and see local stats in the tray | [Blood and Win32](windows/README.md#build) |
+
+Each platform builds independently. The Apple apps share the [remote protocol](Sources/LogMac/Remote/RemoteProtocol.swift).
+The Windows companion implements it in [Blood](windows/protocol.blood).
+
+## Mac menu bar
 
 <table align="center">
   <tr>
@@ -25,7 +36,7 @@ A compact system stats menu bar app for Apple Silicon Macs, written in SwiftUI.
 - **Remote Macs:** watch your other Macs' stats over the local network or Tailscale. Their alerts show in your
   menu bar, e.g. `AIR · RAM 91%`.
 
-## Requirements
+## Mac requirements
 
 - macOS 14 or later, Apple Silicon (temperatures come from Apple Silicon sensors)
 - To build from source: a Swift 6 toolchain. Xcode isn't required; the Command Line Tools are enough.
@@ -101,10 +112,6 @@ swift run LogMac --selftest
 It pairs Macs over loopback and checks matching codes and tokens, confirm ordering, busy and cancel handling,
 old clients and servers, a tampered commit or reveal, an early `welcome`, and a relay in the middle.
 
-## License
-
-[MIT](LICENSE)
-
 ## LogMac for iPhone and iPad
 
 Open [the mobile project](iOS/LogMac.xcodeproj) in Xcode, select the LogMac scheme,
@@ -136,3 +143,7 @@ Run the LogMac scheme’s ViewerTests on an iPhone and iPad simulator. The suite
 loopback peer with temporary pairings and a fictional process to check code comparison,
 authentication, live sampling, CPU and memory navigation, cancellation, signed Quit and
 read-only mode. Run `swift run LogMac --selftest` on the Mac for the host-side checks.
+
+## License
+
+[MIT](LICENSE)
