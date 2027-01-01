@@ -49,8 +49,8 @@ and `q` to exit.
 
 Use a Windows Firewall rule scoped to the installed executable, the Tailscale interface,
 the PC's local Tailscale address, TCP port 47474 and the individual viewer IPs.
-Keep other inbound traffic blocked. The protocol signs process lists and close requests
-but does not encrypt the stream itself. Use Tailscale for transport encryption.
+Keep other inbound traffic blocked. The protocol signs process lists, close requests and power
+requests but does not encrypt the stream itself. Use Tailscale for transport encryption.
 
 ## Closing an app
 
@@ -66,11 +66,54 @@ interactive session. It posts a normal close request to a visible top-level wind
 An app may ask to save or decline. Services, forced termination, and closing a whole
 group of helpers are unsupported.
 
+## Sleep and wake
+
+Power control is off for every pairing until you turn it on, and is separate from
+**Can quit apps**. In the tray, choose **Devices** → the paired viewer →
+**Can control power**, even while the viewer is offline. In console mode, use
+`allow-power 1` or `deny-power 1`. The setting survives reconnects and restarts.
+Removing or replacing the pairing clears it.
+
+A viewer with this permission can:
+
+- **Put this PC to sleep.** The companion checks the request signature and counter, replies,
+  waits a second, checks the permission again, and then asks Windows for normal sleep. It never
+  hibernates, forces, shuts down or restarts. Save your work first: Windows doesn't
+  ask open apps for confirmation.
+- **Learn the address that wakes it.** This is the hardware address of the connected wired
+  Ethernet port. If there are several, the one with a gateway is used. Wi-Fi, Bluetooth,
+  Tailscale and other virtual adapters are never offered. Viewers without the permission
+  don't receive it.
+
+If Windows can't sleep, the viewer is told at once. If Windows refuses after the reply was
+sent, the reason is printed in console mode and the tray shows a notification on this PC.
+Viewers are disconnected whenever the PC resumes, and reconnect on their own, so a request
+that was delayed by the sleep can't put the PC back to sleep.
+
+The sleeping PC can't run LogMac, so something else on its local network has to send the
+magic packet: a Mac on the same network, or one that is allowed to relay it. This companion
+doesn't relay wake packets. Wake-on-LAN also has to be enabled in the PC's firmware and in the
+Ethernet adapter's driver settings. LogMac doesn't check or change either.
+
 ## Limits
 
 - Enter the PC address manually. There is no Bonjour advertisement.
 - No GPU or temperature readings. Only processes visible to this Windows account are sampled.
 - Automatic startup is not configured.
+- Sleep needs a PC with the S3 sleep state (`powercfg /a` lists it). On PCs that only have
+  Modern Standby (S0), sleep requests are answered as failed.
+- A wake address needs a wired connection. Ports in a network team or bridge are not handled specially.
+
+## Power checks
+
+`blood test` covers signatures, permissions, replay, scheduling and a full request over a loopback
+connection. It replaces the suspend call with a fake. The native adapter has its own test, which
+also replaces the suspend call and doesn't link the library that provides it. Neither puts the PC to sleep.
+
+```bat
+"%BLOOD_CC%" -Wall -Wextra -Werror -O2 tests\power_test.c -fuse-ld=lld -liphlpapi -ladvapi32 -o power_test.exe
+power_test.exe
+```
 
 ## Windows tray checks
 

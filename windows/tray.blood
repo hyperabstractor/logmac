@@ -1,8 +1,9 @@
 namespace logmac
 
-/// Bit 0 indicates a live connection. Bit 1 is the saved permission, even offline.
+/// Bit 0 indicates a live connection. Bits 1 and 2 are the saved quit and power permissions, even offline.
 pub fn Server.viewer_state(s: Server, v: Viewer) -> u32 {
-    let permission: u32 = if v.allows_quit { 2 } else { 0 }
+    let quit: u32 = if v.allows_quit { 2 } else { 0 }
+    let permission: u32 = quit + (if v.allows_power { 4 } else { 0 })
     for fd in s.sessions.keys_view() {
         if s.sessions.get_view(fd) is .Some(c) && (c.viewer is .Some(viewer)) && viewer == v.id && !c.closing {
             return permission + 1

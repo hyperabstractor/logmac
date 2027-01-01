@@ -1,0 +1,209 @@
+namespace logmac
+
+/// Everything a power request may do to this PC. A service of its own, apart from `Native`, so a
+/// test can exercise the whole path without being able to suspend the machine it runs on.
+pub service Power {
+    /// Whether this PC has a sleep state and lets this user enter it.
+    fn can_suspend() -> bool
+    /// Starts suspending without waiting for it. False when it couldn't start.
+    fn suspend() -> bool
+    /// The last `suspend`: -1 until it ends, then 0 after the PC resumed or a Windows error code.
+    fn outcome() -> i32
+    /// Tells whoever is at the PC that it was asked to sleep and didn't.
+    fn show_failure()
+    /// True once after the PC was suspended, whoever asked for it.
+    fn resumed() -> bool
+    /// The active wired port's hardware address, or empty.
+    fn address() -> Vec<u8>
+}
+
+pub layer WindowsPower: Power needs { Native } {
+    fn can_suspend() -> bool {
+        Native.power_ready() == 0
+    }
+    fn suspend() -> bool {
+        Native.power_suspend() == 0
+    }
+    fn outcome() -> i32 {
+        Native.power_outcome()
+    }
+    fn show_failure() {
+        Native.tray_sleep_error()
+    }
+    fn resumed() -> bool {
+        Native.power_resumed() != 0
+    }
+    fn address() -> Vec<u8> {
+        let out: Vec<u8> = Vec.filled(6, 0)
+        if Native.power_address(mut out) == 6 { out } else { [] }
+    }
+}
+
+pub const POWER_REQUEST: str = "logmac-power"
+pub const POWER_RESULT: str = "logmac-power-result"
+
+const ACTION_STATUS: u8 = 0
+const ACTION_SLEEP: u8 = 1
+
+const ACCEPTED: u8 = 0
+const DENIED: u8 = 1
+const FAILED: u8 = 2
+const BUSY: u8 = 3
+
+/// The reply's flag for a granted viewer. Flag 2 means "can relay wake packets", which this
+/// companion never does, so it is never set.
+const CAN_CONTROL: u8 = 1
+
+/// Lets the accepted reply leave the network card before Windows powers it down.
+pub const SLEEP_DELAY: u64 = SECOND
+/// A viewer that can't take its reply in this time doesn't get its sleep either.
+pub const REPLY_TIMEOUT: u64 = 3 * SECOND
+
+/// A sleep that was accepted but hasn't started.
+pub struct PendingSleep {
+    pub viewer: str
+    /// Identifies the connection that asked, as descriptors are reused.
+    pub challenge: Vec<u8>
+    /// When to suspend; 0 until the reply has been sent.
+    pub at: u64 = 0
+    pub give_up: u64
+}
+
+/// What a power message's proof covers: label, this connection's challenge, the counter, the payload.
+pub fn power_signed(label: str, challenge: [u8], counter: u64, payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str(label)
+    out.push_bytes(challenge)
+    out.push_u64_be(counter)
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn valid_address(mac: [u8]) -> bool {
+    if mac.len() != 6 || mac[0] % 2 != 0 {
+        return false
+    }
+    for b in mac {
+        if b != 0 { return true }
+    }
+    false
+}
+
+/// Result and flags, then the wake address when this viewer may have it.
+pub fn power_reply(result: u8, granted: bool, mac: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [result, if granted { CAN_CONTROL } else { 0 }]
+    if granted && valid_address(mac) {
+        for b in mac {
+            out.push(b)
+        }
+    }
+    out
+}
+
+/// Answers a signed status or sleep request. Anything malformed, forged or replayed gets no answer.
+pub fn Server.request_power(mut s: Server, mut c: Session, m: Message, now: u64) needs { Native, Power } {
+    let .Some(counter) = m.counter else { return }
+    let .Some(proof) = key_bytes(m.proof) else { return }
+    let .Some(viewer) = c.viewer.clone() else { return }
+    let payload = std.enc.base64_decode_vec(m.payload ?? "", .Standard) ?? []
+    if c.token.len() != KEY_LEN || counter <= c.last_power || payload.len() != 1 || payload[0] > ACTION_SLEEP {
+        return
+    }
+    let expected = hmac(c.token, power_signed(POWER_REQUEST, c.challenge, counter, payload)) ?? []
+    if expected.len() != KEY_LEN || !std.crypto.ct_eq(proof, expected) {
+        return
+    }
+    c.last_power = counter
+
+    let granted = s.store.can_power(.Some(viewer.clone()))
+    let result = if payload[0] == ACTION_STATUS {
+        ACCEPTED
+    } else if !granted {
+        DENIED
+    } else if s.sleep.is_some() || s.suspending {
+        BUSY
+    } else if !Power.can_suspend() {
+        FAILED
+    } else {
+        ACCEPTED
+    }
+    let mac: Vec<u8> = if granted { Power.address() } else { [] }
+    let reply = power_reply(result, granted, mac)
+    let signature = hmac(c.token, power_signed(POWER_RESULT, c.challenge, counter, reply)) ?? []
+    if signature.len() != KEY_LEN {
+        return
+    }
+    c.queue(Message { kind: "powerResult", proof: .Some(b64(signature)), counter: .Some(counter), payload: .Some(b64(reply)) })
+    if payload[0] == ACTION_SLEEP && result == ACCEPTED {
+        s.sleep = .Some(PendingSleep { viewer: viewer, challenge: c.challenge.clone(), give_up: now + REPLY_TIMEOUT })
+    }
+}
+
+/// Whether the connection that asked for `p` is still there, and has been sent everything queued.
+priv fn Server.reply_state(s: Server, p: PendingSleep) -> Option<bool> {
+    for fd in s.sessions.keys_view() {
+        if s.sessions.get_view(fd) is .Some(c) && c.challenge == p.challenge {
+            return .Some(c.outbox.len() == 0)
+        }
+    }
+    .None
+}
+
+/// Starts an accepted sleep once its reply is out, and reports how the last one ended.
+pub fn Server.tick_power(mut s: Server, now: u64) needs { Power, std.sys.Stdio } {
+    if s.suspending {
+        let outcome = Power.outcome()
+        if outcome == -1 {
+            return
+        }
+        s.suspending = false
+        if outcome != 0 {
+            sleep_failed("error $outcome")
+        }
+        return
+    }
+    let .Some(p) = s.sleep.clone() else { return }
+    if p.at == 0 {
+        let sent = s.reply_state(p)
+        if sent == .Some(true) {
+            p.at = now + SLEEP_DELAY
+            s.sleep = .Some(p)
+        } else if sent is .None || now >= p.give_up {
+            s.sleep = .None
+            say("Sleep cancelled: ${s.viewer_name(p.viewer)} didn't get the reply.")
+        }
+        return
+    }
+    if now < p.at {
+        return
+    }
+    s.sleep = .None
+    // The permission may have been withdrawn since the request was accepted.
+    if !s.store.can_power(.Some(p.viewer.clone())) {
+        say("Sleep cancelled: ${s.viewer_name(p.viewer)} no longer has permission.")
+        return
+    }
+    say("Going to sleep for ${s.viewer_name(p.viewer)}.")
+    if Power.suspend() {
+        s.suspending = true
+    } else {
+        sleep_failed("it couldn't start")
+    }
+}
+
+priv fn sleep_failed(why: str) needs { Power, std.sys.Stdio } {
+    Power.show_failure()
+    say("Windows didn't go to sleep ($why).")
+}
+
+/// A request still in flight when the PC was suspended must not put it back to sleep on waking.
+/// Viewers reconnect to a new challenge, which no earlier signature covers.
+pub fn Server.after_resume(mut s: Server, mut poll: std.sys.Poller, now: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Stdio } {
+    s.sleep = .None
+    for fd in s.sessions.keys_view().to_vec() {
+        let held = s.sessions.remove(fd)
+        let .Some(c) = held else { continue }
+        let alive = c.viewer is .None
+        s.settle(mut poll, fd, move c, alive, now)
+    }
+}

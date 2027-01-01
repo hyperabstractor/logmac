@@ -44,6 +44,8 @@ pub struct Session {
     pub closing: bool = false
     pub last_processes: u64 = 0
     pub last_quit: u64 = 0
+    /// Highest counter of an accepted power request, apart from `last_quit`.
+    pub last_power: u64 = 0
     pub listed: Map<u32, u64> = Map.new()
 }
 
@@ -62,6 +64,10 @@ pub struct Server {
     pub pending_until: u64 = 0
     pub confirmed_here: bool = false
     pub stats: Stats
+    /// An accepted sleep waiting for its reply to go out.
+    pub sleep: Option<PendingSleep> = .None
+    /// Windows has been asked to suspend and hasn't come back yet.
+    pub suspending: bool = false
 }
 
 pub fn say(line: str) needs { std.sys.Stdio } {
@@ -137,7 +143,7 @@ pub fn Server.stats_message(s: Server) -> Message {
 // ---- Messages ----
 
 /// Answers one line from connection `fd`.
-pub fn Server.handle(mut s: Server, fd: i32, mut c: Session, line: [u8], now: u64) needs { Native, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+pub fn Server.handle(mut s: Server, fd: i32, mut c: Session, line: [u8], now: u64) needs { Native, Power, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     // Like LogMac, skip a line that isn't a message; a newer peer may send kinds this build lacks.
     let decoded: Option<Message> = try { .Some(std.json.decode_bytes<Message>(line)?) } catch {
         std.json.Bad { .. } => .None,
@@ -149,6 +155,8 @@ pub fn Server.handle(mut s: Server, fd: i32, mut c: Session, line: [u8], now: u6
             s.send_processes(mut c, m, now)
         } else if m.kind == "quit" {
             c.request_close(s.store, m, now)
+        } else if m.kind == "power" {
+            s.request_power(mut c, m, now)
         }
         return
     }
@@ -192,7 +200,7 @@ pub fn Server.welcome(mut s: Server, mut c: Session, id: str, token: [u8]) needs
     s.revision += 1
     c.viewer = .Some(id.clone())
     c.token = token.to_vec()
-    c.queue(Message { kind: "welcome", info: .Some(s.info.clone()), features: .Some(["processes", "quit"]) })
+    c.queue(Message { kind: "welcome", info: .Some(s.info.clone()), features: .Some(["processes", "quit", "power-v1"]) })
     c.queue(s.stats_message())
     say("Connected: ${s.viewer_name(id)}")
 }
@@ -275,6 +283,9 @@ pub fn Server.finish_pairing(mut s: Server, mut c: Session, now: u64) needs { Na
 
 /// Require a fresh process list on permission changes. Retire old credentials on re-pair.
 pub fn Server.reset_viewer_sessions(mut s: Server, id: str, retire: bool, now: u64) {
+    if retire && (s.sleep is .Some(p)) && p.viewer == id {
+        s.sleep = .None
+    }
     for fd in s.sessions.keys_view().to_vec() {
         let held = s.sessions.remove(fd)
         let .Some(c) = held else { continue }

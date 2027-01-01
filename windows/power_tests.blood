@@ -1,0 +1,464 @@
+namespace logmac
+
+// No test here provides `WindowsPower` around a sleep, so none can suspend the PC it runs on.
+
+/// What the fake has been asked to do, and what it should answer.
+service PowerLog {
+    fn starts() -> u32
+    fn failures() -> u32
+    fn finish(outcome: i32)
+}
+
+layer FakePower(able: bool, startable: bool): Power, PowerLog {
+    let started: std.cell.Cell<u32> = std.cell.Cell.new<u32>(0)
+    let failed: std.cell.Cell<u32> = std.cell.Cell.new<u32>(0)
+    let ended: std.cell.Cell<i32> = std.cell.Cell.new<i32>(-1)
+    fn can_suspend() -> bool { able }
+    fn suspend() -> bool {
+        started.set(started.get() + 1)
+        ended.set(-1)
+        startable
+    }
+    fn outcome() -> i32 { ended.get() }
+    fn show_failure() { failed.set(failed.get() + 1) }
+    fn resumed() -> bool { false }
+    fn address() -> Vec<u8> { [2, 17, 34, 51, 68, 85] }
+    fn starts() -> u32 { started.get() }
+    fn failures() -> u32 { failed.get() }
+    fn finish(outcome: i32) { ended.set(outcome) }
+}
+
+priv fn test_server(granted: bool) -> Server {
+    let phone = Viewer { id: "phone", name: "iPhone", token: "", paired_at: "", allows_power: granted }
+    let store = Store { path: "pairings.json", data: StoreData { device_id: "pc", viewers: [phone] } }
+    let stats = Stats { values: Values { cpu: .None, ram: 0.0, ssd: 0.0 }, mem_used: 0, mem_total: 0, disk_used: 0, disk_total: 0 }
+    Server { store: store, info: DeviceInfo { id: "pc", tailscale_ip: .None }, sessions: Map.new(), stats: stats }
+}
+
+priv fn test_session() -> Session {
+    let challenge: Vec<u8> = []
+    for i in 0..32 {
+        challenge.push(i.to_u8())
+    }
+    Session {
+        inbox: std.bytes.Bytes.new(),
+        outbox: std.bytes.Bytes.new(),
+        challenge: challenge,
+        private_key: [],
+        public_key: [],
+        nonce: [],
+        deadline: 0,
+        viewer: .Some("phone"),
+        token: Vec.filled(KEY_LEN, 7),
+    }
+}
+
+/// A server with one connected viewer whose sleep was just accepted.
+priv fn accepted(granted: bool) -> Server {
+    let s = test_server(granted)
+    let c = test_session()
+    s.sleep = .Some(PendingSleep { viewer: "phone", challenge: c.challenge.clone(), give_up: REPLY_TIMEOUT })
+    s.sessions.insert(900, move c)
+    s
+}
+
+test "power proofs cover label, challenge, big-endian counter and raw payload" {
+    assert std.enc.hex_str(power_signed(POWER_REQUEST, [1, 2], 3, [1])) == "6c6f676d61632d706f7765720102000000000000000301"
+    assert std.enc.hex_str(power_signed(POWER_RESULT, [1, 2], 258, [0, 1])) == "6c6f676d61632d706f7765722d726573756c74010200000000000001020001"
+}
+
+test "a reply carries the wake address only for a granted viewer and a usable address" {
+    let mac: Vec<u8> = [2, 17, 34, 51, 68, 85]
+    assert power_reply(0, true, mac) == [0, 1, 2, 17, 34, 51, 68, 85]
+    assert power_reply(0, false, mac) == [0, 0]
+    assert power_reply(1, false, mac) == [1, 0]
+    assert power_reply(3, true, []) == [3, 1]
+    // All zero, multicast, broadcast, and the wrong length.
+    assert power_reply(0, true, [0, 0, 0, 0, 0, 0]) == [0, 1]
+    assert power_reply(0, true, [1, 0, 94, 0, 0, 1]) == [0, 1]
+    assert power_reply(0, true, [255, 255, 255, 255, 255, 255]) == [0, 1]
+    assert power_reply(0, true, [2, 17, 34, 51, 68, 85, 102, 119]) == [0, 1]
+}
+
+test "sleep waits for its reply to go out, then starts once" {
+    provide { FakePower(true, true), std.sys.Stdio.Null } {
+        let s = accepted(true)
+        let c = test_session()
+        c.queue(Message { kind: "powerResult" })
+        s.sessions.insert(900, c.clone())
+        s.tick_power(SECOND)
+        assert PowerLog.starts() == 0 && (s.sleep is .Some(_))
+        c.outbox.clear()
+        s.sessions.insert(900, move c)
+        s.tick_power(2 * SECOND)
+        s.tick_power(2 * SECOND + SLEEP_DELAY - 1)
+        assert PowerLog.starts() == 0
+        s.tick_power(2 * SECOND + SLEEP_DELAY)
+        assert PowerLog.starts() == 1 && s.suspending && (s.sleep is .None)
+        s.tick_power(60 * SECOND)
+        assert PowerLog.starts() == 1 && s.suspending
+        PowerLog.finish(0)
+        s.tick_power(61 * SECOND)
+        s.tick_power(90 * SECOND)
+        assert !s.suspending && PowerLog.starts() == 1 && PowerLog.failures() == 0
+    }
+}
+
+test "withdrawing the permission after the reply stops the sleep" {
+    provide { FakePower(true, true), std.sys.Stdio.Null, std.sys.MemFs } {
+        let s = accepted(true)
+        s.tick_power(SECOND)
+        s.store.set_power(0, false)?
+        s.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 0 && (s.sleep is .None) && !s.suspending
+        let removed = accepted(true)
+        removed.tick_power(SECOND)
+        removed.store.remove("phone")?
+        removed.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 0
+    }
+}
+
+test "pairing again drops a sleep the old pairing asked for" {
+    provide { FakePower(true, true), std.sys.Stdio.Null } {
+        let s = accepted(true)
+        s.tick_power(SECOND)
+        s.reset_viewer_sessions("tablet", true, SECOND)
+        assert s.sleep is .Some(_)
+        s.reset_viewer_sessions("phone", true, SECOND)
+        s.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 0 && (s.sleep is .None)
+    }
+}
+
+test "no reply delivered means no sleep" {
+    provide { FakePower(true, true), std.sys.Stdio.Null } {
+        let gone = accepted(true)
+        let _ = gone.sessions.remove(900)
+        gone.tick_power(1)
+        gone.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 0 && (gone.sleep is .None)
+        let stuck = accepted(true)
+        let c = test_session()
+        c.queue(Message { kind: "powerResult" })
+        stuck.sessions.insert(900, move c)
+        stuck.tick_power(REPLY_TIMEOUT)
+        stuck.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 0 && (stuck.sleep is .None)
+    }
+}
+
+test "a suspend that can't start or that Windows refuses is reported" {
+    provide { FakePower(true, false), std.sys.Stdio.Null } {
+        let s = accepted(true)
+        s.tick_power(SECOND)
+        s.tick_power(10 * SECOND)
+        assert PowerLog.starts() == 1 && PowerLog.failures() == 1 && !s.suspending
+    }
+    provide { FakePower(true, true), std.sys.Stdio.Null } {
+        let s = accepted(true)
+        s.tick_power(SECOND)
+        s.tick_power(10 * SECOND)
+        PowerLog.finish(50)
+        s.tick_power(11 * SECOND)
+        assert PowerLog.failures() == 1 && !s.suspending
+    }
+}
+
+test "power and quit permissions are separate, saved, and off for older pairings" {
+    let legacy = """
+    {"deviceID":"pc","viewers":[{"id":"a","name":"iPhone","pairedAt":"then","token":"one","allowsQuit":true},{"id":"b","name":"iPad","pairedAt":"now","token":"two"}]}
+    """
+    let s = Store { path: "pairings.json", data: std.json.decode<StoreData>(legacy)? }
+    assert s.can_quit(.Some("a")) && !s.can_power(.Some("a")) && !s.can_power(.None) && !s.can_power(.Some("unknown"))
+    provide { std.sys.MemFs } {
+        s.set_power(1, true)?
+        let data = std.json.decode_bytes<StoreData>(std.sys.Fs.read(s.path)?)?
+        let reopened = Store { path: s.path.clone(), data: data }
+        assert reopened.can_power(.Some("b")) && !reopened.can_quit(.Some("b"))
+        assert reopened.can_quit(.Some("a")) && !reopened.can_power(.Some("a"))
+        reopened.set_quit(0, false)?
+        reopened.set_power(0, true)?
+        reopened.set_power(1, false)?
+        assert reopened.can_power(.Some("a")) && !reopened.can_quit(.Some("a")) && !reopened.can_power(.Some("b"))
+    }
+    let unsaved = Store { path: "missing/pairings.json", data: std.json.decode<StoreData>(legacy)? }
+    provide { std.sys.MemFs } {
+        let failed = try { unsaved.set_power(0, true)?; false } catch { std.sys.IoError { .. } => true }
+        assert failed && !unsaved.can_power(.Some("a"))
+    }
+}
+
+test "the tray and console show the power permission, connected or not" {
+    let s = test_server(true)
+    assert s.viewer_state(s.store.data.viewers[0]) == 4
+    s.sessions.insert(900, test_session())
+    assert s.viewer_state(s.store.data.viewers[0]) == 5
+    s.store.data.viewers[0].allows_quit = true
+    assert s.viewer_state(s.store.data.viewers[0]) == 7
+    assert s.store.data.viewers[0].permissions() == "Can quit apps, can control power"
+    let none = test_server(false)
+    assert none.store.data.viewers[0].permissions() == "Read-only"
+}
+
+// The rest sign with bcrypt.dll, so elsewhere than on Windows they pass without checking.
+
+priv fn request(c: Session, label: str, counter: u64, payload: [u8]) -> Message needs { Native } fails { CryptoError } {
+    let proof = hmac(c.token, power_signed(label, c.challenge, counter, payload))?
+    Message { kind: "power", counter: .Some(counter), payload: .Some(b64(payload)), proof: .Some(b64(proof)) }
+}
+
+/// Takes the one queued reply, checks its proof and counter, and returns its payload.
+priv fn take_reply(mut c: Session, counter: u64) -> Vec<u8> needs { Native } fails { CryptoError, std.json.Bad, std.Malformed } {
+    let m = std.json.decode<Message>(c.outbox.to_str()?.trim())?
+    c.outbox.clear()
+    let payload = std.enc.base64_decode_vec(m.payload ?? "", .Standard)?
+    let expected = hmac(c.token, power_signed(POWER_RESULT, c.challenge, counter, payload))?
+    if m.kind != "powerResult" || (m.counter ?? 0) != counter || (key_bytes(m.proof) ?? []) != expected {
+        return []
+    }
+    payload
+}
+
+priv fn signs_like_logmac() -> bool needs { Native } fails { CryptoError } {
+    // Computed with Python's hmac module.
+    let c = test_session()
+    std.enc.hex_str(hmac(c.token, power_signed(POWER_REQUEST, c.challenge, 1, [1]))?) == "4650a5f4346f5918751f73dc987a17b0261f7e3a65704e41ef82ea525b961db0"
+        && std.enc.hex_str(hmac(c.token, power_signed(POWER_RESULT, c.challenge, 1, [0, 1, 2, 17, 34, 51, 68, 85]))?) == "20f5fc845f81f41affed3c43c9b6160393332becfde79ba1381cb6fc99dbcf38"
+}
+
+test "power proofs match an independent HMAC (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native } { signs_like_logmac()? } } else { true }
+}
+
+priv fn refuses_forgeries() -> bool needs { Native, Power } fails { CryptoError } {
+    let s = test_server(true)
+    let c = test_session()
+    let good = request(c, POWER_REQUEST, 5, [1])?
+    let bad: Vec<Message> = []
+    let m = good.clone()
+    m.proof = .Some(b64(c.token))
+    bad.push(m.clone())
+    m.proof = .None
+    bad.push(m.clone())
+    // Another action, counter or label under the same proof, and a proof for another connection.
+    m = good.clone()
+    m.payload = .Some(b64([0]))
+    bad.push(m.clone())
+    m = good.clone()
+    m.counter = .Some(6)
+    bad.push(m.clone())
+    m.counter = .None
+    bad.push(m.clone())
+    bad.push(request(c, POWER_RESULT, 5, [1])?)
+    bad.push(request(c, "logmac-quit", 5, [1])?)
+    let elsewhere = c.clone()
+    elsewhere.challenge[0] = 99
+    bad.push(request(elsewhere, POWER_REQUEST, 5, [1])?)
+    // Correctly signed, but not one of the two actions. The last is LogMac's wake relay request.
+    bad.push(request(c, POWER_REQUEST, 5, [])?)
+    bad.push(request(c, POWER_REQUEST, 5, [2])?)
+    bad.push(request(c, POWER_REQUEST, 5, [1, 0])?)
+    bad.push(request(c, POWER_REQUEST, 5, [2, 2, 17, 34, 51, 68, 85])?)
+    bad.push(request(c, POWER_REQUEST, 0, [1])?)
+    for b in bad {
+        s.request_power(mut c, b, SECOND)
+        if c.last_power != 0 || c.outbox.len() != 0 || s.sleep.is_some() { return false }
+    }
+    let stranger = c.clone()
+    stranger.viewer = .None
+    s.request_power(mut stranger, good, SECOND)
+    if stranger.outbox.len() != 0 || s.sleep.is_some() { return false }
+    s.request_power(mut c, good, SECOND)
+    s.sleep.is_some() && c.last_power == 5
+}
+
+test "forged, altered and malformed power requests get no answer and no sleep (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native, FakePower(true, true) } { refuses_forgeries()? } } else { true }
+}
+
+priv fn answers_requests() -> bool needs { Native, Power } fails { CryptoError, std.json.Bad, std.Malformed } {
+    let s = test_server(false)
+    let c = test_session()
+    // Status works without the permission, and reveals nothing.
+    s.request_power(mut c, request(c, POWER_REQUEST, 1, [0])?, SECOND)
+    if take_reply(mut c, 1)? != [0, 0] { return false }
+    s.request_power(mut c, request(c, POWER_REQUEST, 2, [1])?, SECOND)
+    if take_reply(mut c, 2)? != [1, 0] || s.sleep.is_some() { return false }
+    // The refused request can't be replayed once the permission is given.
+    s.store.data.viewers[0].allows_power = true
+    s.request_power(mut c, request(c, POWER_REQUEST, 2, [1])?, SECOND)
+    s.request_power(mut c, request(c, POWER_REQUEST, 1, [1])?, SECOND)
+    if c.outbox.len() != 0 || s.sleep.is_some() { return false }
+    s.request_power(mut c, request(c, POWER_REQUEST, 3, [0])?, SECOND)
+    if take_reply(mut c, 3)? != [0, 1, 2, 17, 34, 51, 68, 85] || s.sleep.is_some() { return false }
+    // A high quit counter doesn't use up power counters.
+    c.last_quit = 1000
+    s.request_power(mut c, request(c, POWER_REQUEST, 4, [1])?, SECOND)
+    if take_reply(mut c, 4)? != [0, 1, 2, 17, 34, 51, 68, 85] || s.sleep.is_none() || c.last_quit != 1000 { return false }
+    s.request_power(mut c, request(c, POWER_REQUEST, 5, [1])?, SECOND)
+    if take_reply(mut c, 5)?[0] != 3 { return false }
+    s.sleep = .None
+    s.suspending = true
+    s.request_power(mut c, request(c, POWER_REQUEST, 6, [1])?, SECOND)
+    if take_reply(mut c, 6)?[0] != 3 || s.sleep.is_some() { return false }
+    // Having only the quit permission isn't enough.
+    s.suspending = false
+    s.store.data.viewers[0].allows_power = false
+    s.store.data.viewers[0].allows_quit = true
+    s.request_power(mut c, request(c, POWER_REQUEST, std.u64.MAX, [1])?, SECOND)
+    take_reply(mut c, std.u64.MAX)? == [1, 0] && s.sleep.is_none()
+}
+
+test "status, denied, accepted, busy and replayed power requests (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native, FakePower(true, true) } { answers_requests()? } } else { true }
+}
+
+priv fn refuses_without_sleep_state() -> bool needs { Native, Power } fails { CryptoError, std.json.Bad, std.Malformed } {
+    let s = test_server(true)
+    let c = test_session()
+    s.request_power(mut c, request(c, POWER_REQUEST, 1, [1])?, SECOND)
+    take_reply(mut c, 1)?[0] == 2 && s.sleep.is_none()
+}
+
+test "a PC that can't sleep says so at once (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native, FakePower(false, true) } { refuses_without_sleep_state()? } } else { true }
+}
+
+priv fn pairing_again_resets() -> bool needs { Native, std.sys.Fs } fails { CryptoError, std.sys.IoError } {
+    let s = Store { path: "pairings.json", data: StoreData { device_id: "pc" } }
+    let token: Vec<u8> = Vec.filled(KEY_LEN, 7)
+    s.add("phone", "iPhone", token, "then")?
+    if s.can_power(.Some("phone")) { return false }
+    s.set_power(0, true)?
+    s.add("phone", "iPhone", token, "now")?
+    s.data.viewers.len() == 1 && !s.can_power(.Some("phone"))
+}
+
+test "pairing again clears the power permission (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native, std.sys.MemFs } { pairing_again_resets()? } } else { true }
+}
+
+priv fn commands_set_permission() -> bool needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let s = test_server(false)
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let _ = s.command(mut poll, "allow 1", 0)
+    if s.store.can_power(.Some("phone")) || !s.store.can_quit(.Some("phone")) { return false }
+    let _ = s.command(mut poll, "deny 1", 0)
+    let _ = s.command(mut poll, "allow-power 2", 0)
+    let _ = s.command(mut poll, "allow-power x", 0)
+    if s.store.can_power(.Some("phone")) { return false }
+    let _ = s.command(mut poll, "allow-power 1", 0)
+    if !s.store.can_power(.Some("phone")) || s.store.can_quit(.Some("phone")) { return false }
+    let _ = s.command(mut poll, "deny-power 1", 0)
+    !s.store.can_power(.Some("phone"))
+}
+
+test "console and tray commands change only the named permission (Windows)" {
+    assert if std.os.target() is .Windows {
+        provide { Native, std.sys.Poll.Test, std.sys.Net.Live, std.sys.Clock.Fixed, std.sys.Stdio.Null, std.sys.MemFs } { commands_set_permission()? }
+    } else { true }
+}
+
+priv fn reads_this_pc() -> bool needs { Power } {
+    // Reads only. Whether there is a wired port or a sleep state depends on the PC.
+    let mac = Power.address()
+    let _ = Power.can_suspend()
+    !Power.resumed() && !Power.resumed() && (mac.len() == 0 || valid_address(mac)) && Power.outcome() == 0
+}
+
+test "the real adapter and sleep-state queries change nothing (Windows)" {
+    assert if std.os.target() is .Windows { provide { Native, WindowsPower } { reads_this_pc() } } else { true }
+}
+
+/// One step of the companion's loop, without the parts that don't matter here.
+priv fn step(mut s: Server, mut poll: std.sys.Poller, listener: i32, now: u64) needs { Native, Power, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let ready = Vec.with_capacity(std.sys.POLL_BATCH)
+    let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(50000000))?
+    for ev in ready {
+        if ev.token.raw == LISTENER {
+            s.accept_all(mut poll, listener, now)
+        } else {
+            s.on_client(mut poll, (ev.token.raw - 1).to_i32(), ev, now)
+        }
+    }
+    s.tick_power(now)
+}
+
+/// The next whole line for the client, or "" when none arrives.
+priv fn client_line(mut s: Server, mut poll: std.sys.Poller, listener: i32, client: std.os.Fd, mut inbox: std.bytes.Bytes, now: u64) -> str needs { Native, Power, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    for _ in 0..40 {
+        let end = std.bytes.find_byte(inbox, 0, inbox.len(), '\n')
+        if end < inbox.len() {
+            let line = std.text.from_utf8_slice(inbox.view_of()[0..end])?
+            inbox.consume(end + 1)
+            return line
+        }
+        step(mut s, mut poll, listener, now)?
+        let _ = std.sys.Net.recv_upto(client, mut inbox, 16384) ?? 0
+    }
+    ""
+}
+
+priv fn sleeps_over_loopback() -> bool needs { Native, Power, PowerLog, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, CryptoError } {
+    let token: Vec<u8> = Vec.filled(KEY_LEN, 7)
+    let s = test_server(false)
+    s.store.add("phone", "iPhone", token, "now")?
+    s.store.set_power(0, true)?
+    let listener = std.os.into_raw(std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false })?)
+    defer close_fd(listener)
+    let l = std.os.from_raw(listener)
+    let port = try { std.sys.Net.set_nonblocking(l, true)?; std.sys.Net.local_port(l)? } catch { std.sys.IoError { .. } => 0 }
+    let _ = std.os.into_raw(move l)
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.set_nonblocking(client, true)?
+    let inbox = std.bytes.Bytes.new()
+
+    let now = SECOND
+    let hello = std.json.decode<Message>(client_line(mut s, mut poll, listener, client, mut inbox, now)?)?
+    let .Some(challenge) = key_bytes(hello.challenge) else { return false }
+    let auth = Message { kind: "auth", id: .Some("phone"), proof: .Some(b64(hmac(token, challenge)?)) }
+    std.sys.Net.send(client, std.bytes.of_str("${std.json.encode(auth)}\n"))?
+    let welcome = std.json.decode<Message>(client_line(mut s, mut poll, listener, client, mut inbox, now)?)?
+    if welcome.kind != "welcome" || !(welcome.features ?? []).contains("power-v1") { return false }
+    if std.json.decode<Message>(client_line(mut s, mut poll, listener, client, mut inbox, now)?)?.kind != "stats" { return false }
+
+    // Sent twice in one packet: accepted once, and the copy is ignored.
+    let proof = hmac(token, power_signed(POWER_REQUEST, challenge, 1, [1]))?
+    let sleep = std.json.encode(Message { kind: "power", counter: .Some(1), payload: .Some(b64([1])), proof: .Some(b64(proof)) })
+    std.sys.Net.send(client, std.bytes.of_str("$sleep\n$sleep\n"))?
+    let result = std.json.decode<Message>(client_line(mut s, mut poll, listener, client, mut inbox, now)?)?
+    // The client has its answer while the PC is still awake.
+    if result.kind != "powerResult" || PowerLog.starts() != 0 { return false }
+    let payload = std.enc.base64_decode_vec(result.payload ?? "", .Standard)?
+    let signed = hmac(token, power_signed(POWER_RESULT, challenge, 1, payload))?
+    if (key_bytes(result.proof) ?? []) != signed || payload != [0, 1, 2, 17, 34, 51, 68, 85] { return false }
+    for _ in 0..3 {
+        step(mut s, mut poll, listener, now)?
+    }
+    if PowerLog.starts() != 0 || inbox.len() != 0 { return false }
+    step(mut s, mut poll, listener, now + 5 * SECOND)?
+    if PowerLog.starts() != 1 || !s.suspending { return false }
+
+    // A request that reaches the PC as it wakes belongs to a connection that is dropped unread.
+    PowerLog.finish(0)
+    let late = hmac(token, power_signed(POWER_REQUEST, challenge, 2, [1]))?
+    let again = std.json.encode(Message { kind: "power", counter: .Some(2), payload: .Some(b64([1])), proof: .Some(b64(late)) })
+    std.sys.Net.send(client, std.bytes.of_str("$again\n"))?
+    s.after_resume(mut poll, now + 60 * SECOND)
+    for i in 0..5 {
+        step(mut s, mut poll, listener, now + (60 + i) * SECOND)?
+    }
+    PowerLog.starts() == 1 && PowerLog.failures() == 0 && s.sessions.len() == 0 && !s.suspending && s.sleep.is_none()
+}
+
+test "over a real connection: reply, one sleep, and nothing stale after waking (Windows)" {
+    assert if std.os.target() is .Windows {
+        provide { Native, FakePower(true, true), std.sys.Poll.Live, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Stdio.Null, std.sys.MemFs } { sleeps_over_loopback()? }
+    } else { true }
+}

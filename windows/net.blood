@@ -119,7 +119,7 @@ pub fn Server.accept_all(mut s: Server, mut poll: std.sys.Poller, listener: i32,
 }
 
 /// Reads what connection `fd` sent and answers every whole line, or sends what was left over.
-pub fn Server.on_client(mut s: Server, mut poll: std.sys.Poller, fd: i32, ev: std.sys.PollEvent, now: u64) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+pub fn Server.on_client(mut s: Server, mut poll: std.sys.Poller, fd: i32, ev: std.sys.PollEvent, now: u64) needs { Native, Power, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let held = s.sessions.remove(fd)
     let .Some(c) = held else { return }
     // After a hangup there can still be bytes to read; the read then reports the end.

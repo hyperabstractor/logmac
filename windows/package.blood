@@ -5,9 +5,9 @@ Package {
     ffi: Ffi {
         symbols: ["lm_*"]
         windows: Link {
-            c_sources: ["native/win.c", "native/close.c", "native/tray.c"]
+            c_sources: ["native/win.c", "native/close.c", "native/tray.c", "native/power.c"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
-            libs: ["bcrypt", "crypt32", "advapi32", "iphlpapi", "psapi", "shell32", "ole32", "ws2_32", "user32", "gdi32", "dwmapi"]
+            libs: ["bcrypt", "crypt32", "advapi32", "iphlpapi", "psapi", "shell32", "ole32", "ws2_32", "user32", "gdi32", "dwmapi", "powrprof"]
         }
     }
     windows: Windows {

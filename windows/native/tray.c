@@ -28,14 +28,16 @@ typedef struct {
 #define OPEN_PANEL (WM_APP + 3)
 #define TRAY_EXIT (WM_APP + 4)
 #define SAVE_ERROR (WM_APP + 5)
+#define SLEEP_ERROR (WM_APP + 6)
 #define MAX_DEVICES 256
 #define ID_PANEL 1
 #define ID_PAIR 2
 #define ID_EXIT 3
 #define ID_ALLOW 1000
 #define ID_REMOVE 2000
+#define ID_POWER 3000
 
-enum { DEVICE_ONLINE = 1, DEVICE_CAN_QUIT = 2 };
+enum { DEVICE_ONLINE = 1, DEVICE_CAN_QUIT = 2, DEVICE_CAN_POWER = 4 };
 typedef struct { WCHAR name[128]; unsigned state; } Device;
 typedef struct {
     TrayView panel;
@@ -202,6 +204,8 @@ static void open_menu(POINT pt, BOOL root) {
         HMENU sub = CreatePopupMenu();
         AppendMenuW(sub, MF_STRING | (d.state & DEVICE_CAN_QUIT ? MF_CHECKED : 0),
                     ID_ALLOW + i, L"Can quit apps");
+        AppendMenuW(sub, MF_STRING | (d.state & DEVICE_CAN_POWER ? MF_CHECKED : 0),
+                    ID_POWER + i, L"Can control power");
         AppendMenuW(sub, MF_STRING, ID_REMOVE + i, L"Remove pairing\x2026");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, label);
     }
@@ -220,6 +224,9 @@ static void open_menu(POINT pt, BOOL root) {
         else if (action >= ID_ALLOW && action < ID_ALLOW + count) {
             int i = action - ID_ALLOW;
             send_action(revision, shown.devices[i].state & DEVICE_CAN_QUIT ? "deny" : "allow", i + 1);
+        } else if (action >= ID_POWER && action < ID_POWER + count) {
+            int i = action - ID_POWER;
+            send_action(revision, shown.devices[i].state & DEVICE_CAN_POWER ? "deny-power" : "allow-power", i + 1);
         } else if (action >= ID_REMOVE && action < ID_REMOVE + count) {
             int i = action - ID_REMOVE;
             WCHAR question[256];
@@ -273,6 +280,15 @@ static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case SAVE_ERROR:
         MessageBoxW(hwnd, L"Could not save the device settings. The previous permissions are still in effect.",
                     L"LogMac", MB_OK | MB_ICONERROR);
+        return 0;
+    case SLEEP_ERROR:
+        // A notification rather than a dialog: whoever asked is probably not at this PC.
+        icon.uFlags |= NIF_INFO;
+        icon.dwInfoFlags = NIIF_WARNING;
+        wcscpy_s(icon.szInfoTitle, ARRAYSIZE(icon.szInfoTitle), L"This PC didn\x2019t go to sleep");
+        wcscpy_s(icon.szInfo, ARRAYSIZE(icon.szInfo), L"A paired device asked for sleep, but Windows refused.");
+        Shell_NotifyIconW(NIM_MODIFY, &icon);
+        icon.uFlags &= ~NIF_INFO;
         return 0;
     case REFRESH: refresh(); return 0;
     case OPEN_PANEL: show_panel(); return 0;
@@ -440,6 +456,10 @@ void lm_tray_stop(void) {
 
 void lm_tray_save_error(void) {
     if (panel) PostMessageW(panel, SAVE_ERROR, 0, 0);
+}
+
+void lm_tray_sleep_error(void) {
+    if (panel) PostMessageW(panel, SLEEP_ERROR, 0, 0);
 }
 
 void lm_tray_error(const uint8_t *message, size_t len) {

@@ -4,6 +4,7 @@ const HELP: str = """
 Commands: p  pair a device       y / n  the codes match / don't match
           l  list paired devices  r N   remove device N
           allow N / deny N  enable / disable normal app close for paired device N
+          allow-power N / deny-power N  enable / disable sleep and wake for paired device N
           q  quit
 """
 
@@ -78,6 +79,18 @@ pub fn short_cpu(name: str) -> str {
     std.text.join(words, " ")
 }
 
+pub fn Viewer.permissions(v: Viewer) -> str {
+    if v.allows_quit && v.allows_power {
+        "Can quit apps, can control power"
+    } else if v.allows_quit {
+        "Can quit apps"
+    } else if v.allows_power {
+        "Can control power"
+    } else {
+        "Read-only"
+    }
+}
+
 pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u64) -> bool needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let cmd = line.trim()
     if cmd == "q" {
@@ -115,24 +128,33 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
         }
         for i in 0..s.store.data.viewers.len() {
             let v = s.store.data.viewers[i]
-            let permission = if v.allows_quit { "Can quit apps" } else { "Read-only" }
-            say("  ${i + 1}  ${v.name}  ($permission)")
+            say("  ${i + 1}  ${v.name}  (${v.permissions()})")
         }
-    } else if cmd.starts_with("allow ") || cmd.starts_with("deny ") {
-        let enable = cmd.starts_with("allow ")
-        let n = std.num.parse_u64(cmd.split(" ")[1]) ?? 0
+    } else if cmd.starts_with("allow ") || cmd.starts_with("deny ") || cmd.starts_with("allow-power ") || cmd.starts_with("deny-power ") {
+        let words = cmd.split(" ")
+        let enable = words[0].starts_with("allow")
+        let power = words[0].ends_with("-power")
+        let n = std.num.parse_u64(words[1]) ?? 0
         if n == 0 || n > s.store.data.viewers.len() {
             say("Type l to list paired devices.")
             return true
         }
         let v = s.store.data.viewers[n - 1].clone()
         let saved = try {
-            s.store.set_quit(n - 1, enable)?
+            if power {
+                s.store.set_power(n - 1, enable)?
+            } else {
+                s.store.set_quit(n - 1, enable)?
+            }
             true
         } catch { std.sys.IoError { .. } => false }
         if !saved {
             Native.tray_save_error()
             say("Couldn't save ${s.store.path}. Permission unchanged.")
+            return true
+        }
+        if power {
+            say(if enable { "Allowed ${v.name} to control power until revoked." } else { "Disabled power control for ${v.name}." })
             return true
         }
         s.reset_viewer_sessions(v.id, false, now)
@@ -170,7 +192,7 @@ pub fn Server.command(mut s: Server, mut poll: std.sys.Poller, line: str, now: u
     true
 }
 
-pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: bool) needs { Native, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: bool) needs { Native, Power, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     let ready = Vec.with_capacity(std.sys.POLL_BATCH)
     let next_stats: u64 = 0
@@ -180,6 +202,9 @@ pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: 
         // Wakes for sockets at once; the timeout only paces timers and typed commands.
         let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(200000000))?
         let now = std.sys.Clock.now()
+        if Power.resumed() {
+            s.after_resume(mut poll, now)
+        }
         for ev in ready {
             if ev.token.raw == LISTENER {
                 s.accept_all(mut poll, listener, now)
@@ -193,6 +218,7 @@ pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: 
             s.sample()
         }
         s.tick(mut poll, due, now)
+        s.tick_power(now)
         if tray && (due || published != s.revision) {
             s.publish_tray()
             published = s.revision
@@ -207,7 +233,7 @@ pub fn Server.run(mut s: Server, mut poll: std.sys.Poller, listener: i32, tray: 
     }
 }
 
-priv fn start(o: Options) -> u8 needs { Native, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, StoreError, CryptoError, std.Malformed } {
+priv fn start(o: Options) -> u8 needs { Native, Power, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, StoreError, CryptoError, std.Malformed } {
     let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.parse(o.listen)?, o.port)
     let store = Store.open(data_dir())?
     let tailscale = native_info(2)
@@ -270,7 +296,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Stdi
     if o.tray && (provide { Native } { Native.tray_activate() != 0 }) {
         return 0
     }
-    let status: u8 = try { provide { Native } { start(o)? } } catch {
+    let status: u8 = try { provide { Native, WindowsPower } { start(o)? } } catch {
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("logmac: I/O error ${std.text.show(kind)} $path")
             1

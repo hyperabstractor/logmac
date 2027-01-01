@@ -90,6 +90,14 @@ int main(int argc, char **argv) {
         assert(building.panel.online == 0 && building.devices[0].state == DEVICE_CAN_QUIT);
         lm_tray_device((uint8_t*)"Tablet", 6, DEVICE_ONLINE | DEVICE_CAN_QUIT);
         assert(building.panel.online == 1 && building.panel.paired == 2);
+        // Each permission has its own bit, and the longest command fits the handoff buffer.
+        lm_tray_device((uint8_t*)"Laptop", 6, DEVICE_CAN_POWER);
+        assert(building.panel.online == 1 && building.devices[2].state == DEVICE_CAN_POWER);
+        assert(!(building.devices[1].state & DEVICE_CAN_POWER) && !(building.devices[2].state & DEVICE_CAN_QUIT));
+        uint8_t cmd[64] = {0};
+        handoff.revision = 7;
+        send_action(7, "allow-power", MAX_DEVICES);
+        assert(lm_tray_command(7, cmd, sizeof cmd) == 15 && !memcmp(cmd, "allow-power 256", 15));
         render(96); render(144); render(192);
     }
     return 0;
